@@ -707,6 +707,45 @@ fn a_community_client_streams_its_world_from_the_community_asset_server() {
     assert!(baseline.contains("Server=127.0.0.1:20042"));
 }
 
+/// A81 (2026-12-02): the community host answered 522, and a client streaming straight from it
+/// quit at start (exit 27, "Failed to receive the manifest crc file"). A community client with its
+/// own manifest goes through the Responder even without the fill pack or GM tools, and the
+/// Responder answers `manifest.crc` itself, so the game starts while the host is down.
+#[test]
+fn a_community_client_with_a_manifest_starts_without_the_community_host() {
+    let scratch = Scratch::new();
+    fs::write(
+        scratch.0.join("ClientConfig.ini"),
+        "Server=old:20042\nIndirectServerAddress=file://./manifest\nAddress=lvsadp-old\n",
+    )
+    .unwrap();
+    let plan = LaunchPlan::build(
+        &scratch.0,
+        "127.0.0.1:20042",
+        None,
+        LaunchSettings {
+            width: 1280,
+            height: 720,
+        },
+        &mut LocalLoginStub,
+    )
+    .unwrap();
+    assert!(plan.assets.is_some(), "the Responder answers this client");
+    plan.apply().unwrap();
+    let baseline = fs::read_to_string(scratch.0.join("Baseline.ini")).unwrap();
+    let url = baseline
+        .lines()
+        .find_map(|line| line.strip_prefix("IndirectServerAddress="))
+        .unwrap()
+        .to_owned();
+    assert!(url.starts_with("http://127.0.0.1:"), "{url}");
+    // zlib.crc32(b"123456789") is 0xCBF43926 = 3421780262; no request leaves this PC.
+    assert_eq!(
+        get(&url, "/manifest.crc"),
+        ("HTTP/1.0 200 OK".to_owned(), b"3421780262,9\r\n".to_vec())
+    );
+}
+
 /// 0.3.13 (owner 2026-11-12: Brawler kept the Adventurer outfit; Blackspore never finished
 /// loading): a community client with the fill pack or GM tools goes through the asset responder,
 /// which fetches every asset the client holds no copy of from the CDN. The launcher's URL rules

@@ -527,7 +527,12 @@ impl LaunchPlan {
         // 0.3.13: the passthrough fetches over https. The launcher's URL rules refuse plain http
         // to anything but loopback, so `COMMUNITY_ASSETS_URL` (the client's own http form) made
         // every asset the client held no copy of a 404: Brawler's outfit, Blackspore's terrain.
-        let assets = if local_assets && (gm_tools::installed(&root) || fill::installed(&root)) {
+        // A81 (2026-12-02): every community client with its own manifest goes through the
+        // Responder, not only one with the fill pack or GM tools. The Responder answers
+        // `manifest.crc` from that manifest, so the game starts while the community host is down
+        // (its 522 ended every direct start with exit code 27, "Failed to receive the manifest crc
+        // file"). The full install writes the manifest; only a client without one streams direct.
+        let assets = if local_assets && root.join("Assets_manifest.txt").is_file() {
             Some(assets::Responder::start_with_upstream(
                 &root,
                 Some(full_assets::ASSETS),
