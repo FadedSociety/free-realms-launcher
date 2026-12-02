@@ -232,6 +232,31 @@ impl LocalSettings {
     }
 }
 
+/// A80 (owner 2026-12-02): the folder for `client/` and `server/` is `home`
+/// (%LOCALAPPDATA%\FreeRealmsExpanded), like other installed programs. Earlier launchers put them
+/// beside the exe, so a launcher run from Downloads filled Downloads with the 4.5 GB client. An
+/// old `server/` (the realm's characters live in it) moves first, then the old `client/`.
+/// A rename only, never a copy: if the server cannot move (another drive, or a file in use),
+/// nothing moves and `old` stays the folder, so no realm is left behind.
+pub fn adopt_install(old: &Path, home: &Path) -> PathBuf {
+    if old == home || fs::create_dir_all(home).is_err() {
+        return old.to_path_buf();
+    }
+    for name in ["server", "client"] {
+        let (from, to) = (old.join(name), home.join(name));
+        if !from.is_dir() || to.exists() {
+            continue;
+        }
+        if let Err(error) = fs::rename(&from, &to) {
+            log::warn!("could not move {} to {}: {error}", from.display(), to.display());
+            if name == "server" {
+                return old.to_path_buf();
+            }
+        }
+    }
+    home.to_path_buf()
+}
+
 /// Write `path` from the client's FreeRealms.exe when it is missing (first local play).
 pub fn ensure_login_key(path: &Path, client: &Path) -> io::Result<()> {
     if path.is_file() {
@@ -721,6 +746,38 @@ impl Drop for LocalRealm {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A80: an old install beside the exe moves into the home folder, server first; a server
+    /// with a file in use keeps everything where it was; a second start changes nothing.
+    #[test]
+    fn an_install_beside_the_exe_moves_home_unless_its_server_is_in_use() {
+        let root = std::env::temp_dir().join(format!("osfr-adopt-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (old, home) = (root.join("Downloads"), root.join("home"));
+        let save = Path::new("server").join("state").join("character.json");
+        fs::create_dir_all(old.join("server").join("state")).unwrap();
+        fs::create_dir_all(old.join("client")).unwrap();
+        fs::write(old.join(&save), b"characters").unwrap();
+        fs::write(old.join("client").join("FreeRealms.exe"), b"exe").unwrap();
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let _in_use = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(old.join(&save))
+                .unwrap();
+            assert_eq!(adopt_install(&old, &home), old);
+            assert!(old.join(&save).is_file() && old.join("client").is_dir());
+            assert!(!home.join("server").exists() && !home.join("client").exists());
+        }
+        assert_eq!(adopt_install(&old, &home), home);
+        assert_eq!(fs::read(home.join(&save)).unwrap(), b"characters");
+        assert!(home.join("client").join("FreeRealms.exe").is_file());
+        assert!(!old.join("server").exists() && !old.join("client").exists());
+        assert_eq!(adopt_install(&old, &home), home);
+        assert_eq!(adopt_install(&home, &home), home);
+        fs::remove_dir_all(&root).unwrap();
+    }
 
     fn settings() -> LocalSettings {
         LocalSettings::packaged(Path::new(r"C:\play"))

@@ -243,11 +243,23 @@ fn extra_files(client: &std::path::Path) {
     }
 }
 
-fn launcher_folder() -> Option<PathBuf> {
-    std::env::current_exe()
+/// Where the client and the local server live. A80: %LOCALAPPDATA%\FreeRealmsExpanded, with an
+/// old install beside the exe moved there (`local::adopt_install`); the exe's own folder only
+/// when Windows gives no LOCALAPPDATA. A screenshot run (`adopt` false) moves nothing.
+fn launcher_folder(adopt: bool) -> Option<PathBuf> {
+    let exe = std::env::current_exe()
         .ok()?
         .parent()
-        .map(Path::to_path_buf)
+        .map(Path::to_path_buf)?;
+    let home = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .map(|path| path.join("FreeRealmsExpanded"));
+    Some(match home {
+        Some(home) if adopt => osfr_launcher::local::adopt_install(&exe, &home),
+        Some(home) => home,
+        None => exe,
+    })
 }
 
 /// The stock character select lists ids, not names; a client without the known movie is skipped
@@ -743,7 +755,7 @@ impl Launcher {
             child: None,
             local: None,
             pending_local: None,
-            launcher_dir: launcher_folder(),
+            launcher_dir: launcher_folder(screenshot.is_none()),
             release: ReleaseSource::default(),
             server_job: None,
             play_after_server: false,
@@ -1572,7 +1584,12 @@ impl Launcher {
                         self.start_client_download();
                     }
                 }
-                ui.small("From the community host into client/ beside the launcher, every game file included. It resumes and checks every file.");
+                if let Some(root) = &self.launcher_dir {
+                    ui.small(format!(
+                        "From the community host into {}, every game file included. It resumes and checks every file.",
+                        root.join("client").display()
+                    ));
+                }
             });
         }
         // GM tools (owner 2026-10-31): the in-game GM panel and the GM Tools / Redeem Code hub trees,
