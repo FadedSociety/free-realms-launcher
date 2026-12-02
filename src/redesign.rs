@@ -1051,6 +1051,13 @@ impl Launcher {
             "PREPARING..."
         } else if self.patch_job.is_some() || self.patch_preview {
             "PATCHING..."
+        } else if let Some(job) = &self.server_job {
+            // A79: PLAY waits for the server job; say so on the button, not only in the status line.
+            if job.had_server {
+                "CHECKING..."
+            } else {
+                "DOWNLOADING..."
+            }
         } else {
             "PLAY NOW!"
         };
@@ -1476,11 +1483,17 @@ impl Launcher {
             && self.pending_local.is_none()
             && self.child.is_none()
             && self.server_job.is_none();
+        // A79: the same wait PLAY NOW! shows, so a greyed button says why.
+        let host_label = match &self.server_job {
+            Some(job) if job.had_server => "CHECKING...",
+            Some(_) => "DOWNLOADING...",
+            None => "HOST & PLAY",
+        };
         ui.horizontal(|ui| {
             let go = theme::button(
                 ui,
                 &self.art,
-                "HOST & PLAY",
+                host_label,
                 Vec2::new(250.0, 70.0),
                 idle && self.host,
                 theme::ButtonSkin::Play,

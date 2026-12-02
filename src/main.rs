@@ -126,11 +126,11 @@ fn server_message(
     Some(match done {
         Some(Ok(outcome)) if !outcome.installed => return None,
         Some(Ok(outcome)) if had_server => format!(
-            "Local server updated to {}. Press Play locally when you are ready.",
+            "Local server updated to {}. Press PLAY NOW! when you are ready.",
             outcome.tag
         ),
         Some(Ok(outcome)) => format!(
-            "Local server {} installed. Press Play locally to start it.",
+            "Local server {} installed. Press PLAY NOW! to start it.",
             outcome.tag
         ),
         Some(Err(error)) if had_server => format!(
@@ -634,6 +634,8 @@ pub(crate) struct Launcher {
     launcher_dir: Option<PathBuf>,
     release: ReleaseSource,
     server_job: Option<ServerJob>,
+    /// A79: PLAY found no server and started its download; a successful install starts the realm.
+    play_after_server: bool,
     message: String,
     screenshot: Option<PathBuf>,
     screenshot_requested: bool,
@@ -744,6 +746,7 @@ impl Launcher {
             launcher_dir: launcher_folder(),
             release: ReleaseSource::default(),
             server_job: None,
+            play_after_server: false,
             message: INTRO.into(),
             screenshot,
             screenshot_requested: false,
@@ -858,7 +861,8 @@ impl Launcher {
     }
 
     /// T771: start the server (`server/` beside the launcher), then PLAY against it. The first
-    /// use, or a damaged install, downloads it from GitHub Releases instead and starts nothing.
+    /// use, or a damaged install, downloads it from GitHub Releases first; A79: once it installs,
+    /// `poll_server` starts the realm, so one press is enough.
     fn play_locally(&mut self) {
         if self.screenshot.is_some()
             || self.pending.is_some()
@@ -882,7 +886,9 @@ impl Launcher {
         }
         let mut local = LocalSettings::packaged(&root);
         if !local.missing().is_empty() {
+            // A79: one press is enough. The realm starts by itself once the download installs.
             self.start_server_job(true);
+            self.play_after_server = self.server_job.is_some();
             return;
         }
         local.test_realm = self.host
@@ -1010,8 +1016,17 @@ impl Launcher {
             None if ours => self.message = job.before.clone(),
             _ => (),
         }
-        if done.is_some() {
+        if let Some(result) = done {
             self.server_job = None;
+            // A79: the press that started the download now starts the realm, if the install took.
+            let play = std::mem::take(&mut self.play_after_server);
+            let installed = self
+                .launcher_dir
+                .as_ref()
+                .is_some_and(|root| LocalSettings::packaged(root).missing().is_empty());
+            if play && result.is_ok() && installed {
+                self.play_locally();
+            }
         }
     }
 
@@ -2135,6 +2150,64 @@ mod tests {
             app.message
         );
         assert!(app.pending_local.is_none() && app.local.is_none() && app.child.is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A79: the PLAY press that started the server download goes on to start the realm once the
+    /// install lands. Here it stops at the empty client folder, which shows `play_locally` ran.
+    /// A failed download, or a job PLAY did not start, starts nothing.
+    #[test]
+    fn a_first_play_starts_the_realm_once_the_server_installs() {
+        let ctx = egui::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = Launcher::new(
+            &cc,
+            None,
+            false,
+            Rc::new(Cell::new(false)),
+            false,
+            Some(1.0),
+        )
+        .unwrap();
+        app.screenshot = None;
+        app.client = String::new();
+        app.host = false;
+        let dir = std::env::temp_dir().join(format!("osfr-first-play-{}", std::process::id()));
+        let bin = dir.join("server").join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(dir.join("server").join("content")).unwrap();
+        for name in ["osfr-gateway.exe", "osfr-login.exe", "osfr-account.exe"] {
+            std::fs::write(bin.join(name), b"").unwrap();
+        }
+        app.launcher_dir = Some(dir.clone());
+        let outcome = || release::Outcome {
+            tag: "v2".into(),
+            installed: true,
+            files_downloaded: 1,
+            bytes_downloaded: 1,
+        };
+        let finish = |app: &mut Launcher, result: Result<release::Outcome, String>, play: bool| {
+            let (sender, receiver) = mpsc::channel();
+            sender.send(result).unwrap();
+            app.server_job = Some(ServerJob {
+                cancel: Arc::new(AtomicBool::new(false)),
+                result: receiver,
+                progress: Arc::new(Mutex::new(Progress::default())),
+                had_server: false,
+                shown: String::new(),
+                before: String::new(),
+            });
+            app.play_after_server = play;
+            app.poll_server();
+        };
+        finish(&mut app, Ok(outcome()), false);
+        assert!(app.message.contains("v2 installed"), "{}", app.message);
+        finish(&mut app, Err("offline".into()), true);
+        assert!(app.message.contains("Could not download"), "{}", app.message);
+        assert!(!app.play_after_server);
+        finish(&mut app, Ok(outcome()), true);
+        assert_eq!(app.message, "Choose the client folder before playing.");
+        assert!(!app.play_after_server && app.server_job.is_none() && app.pending_local.is_none());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
