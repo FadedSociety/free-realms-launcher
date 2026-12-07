@@ -36,8 +36,11 @@ use std::{
     time::Duration,
 };
 
-/// The community CDN the game streams from (the launcher writes its http form into Baseline.ini).
-pub(crate) const ASSETS: &str = "https://osfr.editz.dev/assets";
+/// The asset host, in the community CDN's layout (`manifest.txt.z`, `NNN/<name>`). The community
+/// CDN (`osfr.editz.dev`) stopped resolving 2026-12-04; the owner's bucket serves the same files,
+/// rebuilt from two full installs and each checked against the manifest's crc (owner 2026-12-07).
+pub(crate) const ASSETS: &str =
+    "https://storage.googleapis.com/freerealmsexpanded-assets/assets/v1";
 const MANIFEST: &str = "Assets_manifest.txt";
 const ENVELOPE: u32 = 0xA1B2C3D4;
 const BLOCK: u64 = 8192;

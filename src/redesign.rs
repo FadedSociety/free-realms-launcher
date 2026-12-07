@@ -17,6 +17,7 @@ const DOCK_H: f32 = CHIP_H + GAP + PLAY_H + GAP + NEWS_H;
 
 impl Launcher {
     pub(super) fn redesigned_ui(&mut self, ctx: &egui::Context) {
+        let modal = self.show_update();
         egui::TopBottomPanel::top("rd-top")
             .frame(egui::Frame::new().inner_margin(egui::Margin {
                 left: 12,
@@ -24,7 +25,10 @@ impl Launcher {
                 top: 10,
                 bottom: 4,
             }))
-            .show(ctx, |ui| self.top_bar(ui));
+            .show(ctx, |ui| {
+                if modal { ui.disable(); }
+                self.top_bar(ui)
+            });
         egui::TopBottomPanel::bottom("rd-status")
             .frame(egui::Frame::new().inner_margin(egui::Margin {
                 left: 18,
@@ -33,6 +37,7 @@ impl Launcher {
                 bottom: 8,
             }))
             .show(ctx, |ui| {
+                if modal { ui.disable(); }
                 ui.horizontal_wrapped(|ui| {
                     let guide = theme::button(
                         ui,
@@ -65,6 +70,7 @@ impl Launcher {
                 bottom: 4,
             }))
             .show(ctx, |ui| {
+                if modal { ui.disable(); }
                 if self.settings_page {
                     let rect = ui.available_rect_before_wrap();
                     ui.painter().add(theme::panel_shape(&self.art, rect));
@@ -82,9 +88,13 @@ impl Launcher {
                     self.play_screen(ui);
                 }
             });
-        self.notes_window(ctx);
-        self.join_window(ctx);
-        self.welcome_window(ctx);
+        if modal {
+            self.update_window(ctx);
+        } else {
+            self.notes_window(ctx);
+            self.join_window(ctx);
+            self.welcome_window(ctx);
+        }
     }
 
     fn top_bar(&mut self, ui: &mut egui::Ui) {
@@ -658,13 +668,6 @@ impl Launcher {
 
     /// The Servers tab: listed realms, favourites first, search, Join through the Join window.
     fn servers_screen(&mut self, ui: &mut egui::Ui) {
-        if let Some(Ok(result)) = self.browser_rx.as_ref().map(|rx| rx.try_recv()) {
-            self.browser_rx = None;
-            match result {
-                Ok(list) => self.browser = list,
-                Err(error) => self.message = format!("Server list: {error}"),
-            }
-        }
         let rect = ui.available_rect_before_wrap();
         ui.allocate_rect(rect, egui::Sense::hover());
         ui.painter().add(theme::panel_shape(&self.art, rect));
@@ -773,12 +776,77 @@ impl Launcher {
         });
     }
 
-    /// A news card's full release notes over the launcher. Esc, Close or a click outside closes it.
-    /// v0.3.12 (owner 2026-11-12): the welcome for new players, the three steps to a first game,
-    /// shown at every start until "Don't show this again" is ticked (`hide_welcome`). It waits
-    /// while the notes or join window is open, and Escape closes it.
+    fn update_window(&mut self, ctx: &egui::Context) {
+        let Some(offer) = self.launcher_update.as_ref() else { return };
+        let installing = self.update_installing();
+        let size = (ctx.content_rect().size() - Vec2::splat(48.0)).min(Vec2::new(660.0, 490.0));
+        let mut update = false;
+        let mut later = false;
+        egui::Modal::new(egui::Id::new("rd-launcher-update"))
+            .backdrop_color(Color32::from_black_alpha(170))
+            .frame(egui::Frame::NONE)
+            .show(ctx, |ui| {
+                let (panel, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                ui.painter().add(theme::panel_shape(&self.art, panel));
+                ui.scope_builder(egui::UiBuilder::new().max_rect(panel.shrink(PANEL_PAD)), |ui| {
+                    panel_title(ui, &format!("Launcher {} is available", offer.tag));
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(format!(
+                        "You have v{}. We recommend updating. Update now downloads the signed release, verifies it, and restarts the launcher.",
+                        env!("CARGO_PKG_VERSION")
+                    )).color(Color32::WHITE));
+                    ui.add_space(4.0);
+                    let body_h = (ui.available_height() - 66.0).max(30.0);
+                    ui.scope(|ui| {
+                        themed_scroll(ui);
+                        egui::ScrollArea::vertical()
+                            .id_salt(("launcher-notes", matches!(offer.state, UpdateState::Failed(_))))
+                            .max_height(body_h)
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                if let UpdateState::Failed(error) = &offer.state {
+                                    ui.label(RichText::new(format!("Could not update: {error}")).strong().color(Color32::WHITE));
+                                    ui.label("Try again, or download the launcher from its official release page into a writable folder.");
+                                    ui.hyperlink_to("Open official release page", format!(
+                                        "https://github.com/{}/releases/tag/{}", release::LAUNCHER_REPO, offer.tag
+                                    ));
+                                }
+                                ui.label(RichText::new("Release notes").strong().color(Color32::WHITE));
+                                if offer.notes.trim().is_empty() {
+                                    ui.label("No release notes were posted for this version.");
+                                } else {
+                                    notes_text(ui, &offer.notes);
+                                }
+                            });
+                    });
+                    ui.add_space(8.0);
+                    if installing {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label(RichText::new("Updating the launcher. It will restart automatically.").color(Color32::WHITE));
+                        });
+                    } else {
+                        ui.horizontal(|ui| {
+                            ui.add_space(((ui.available_width() - 348.0) / 2.0).max(0.0));
+                            let label = if matches!(offer.state, UpdateState::Failed(_)) { "Try again" } else { "Update now" };
+                            update = theme::button(ui, &self.art, label, Vec2::new(190.0, 50.0), true, theme::ButtonSkin::Play).clicked();
+                            later = theme::button(ui, &self.art, "Later", Vec2::new(150.0, 50.0), true, theme::ButtonSkin::Standard).clicked();
+                        });
+                    }
+                });
+            });
+        if update {
+            self.start_launcher_update(ctx);
+        } else if !installing && (later || ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))) {
+            self.launcher_update = None;
+        }
+    }
+
     fn welcome_window(&mut self, ctx: &egui::Context) {
-        if !self.welcome_open || self.news_open.is_some() || self.join_open {
+        if !self.welcome_open
+            || self.news_open.is_some()
+            || self.join_open
+        {
             return;
         }
         let screen = ctx.content_rect();
@@ -1751,5 +1819,91 @@ mod join_tests {
             (address.as_str(), identity.as_str()),
             ("198.51.100.2:20042", "")
         );
+    }
+}
+
+#[cfg(test)]
+mod update_popup_tests {
+    use super::*;
+
+    fn frame(ctx: &egui::Context, app: &mut Launcher, events: Vec<egui::Event>) -> egui::FullOutput {
+        ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(640.0, 480.0))),
+            focused: true,
+            events,
+            ..Default::default()
+        }, |ctx| {
+            app.poll_launcher_update(ctx);
+            app.redesigned_ui(ctx);
+        })
+    }
+
+    /// Locate painted, unclipped text, not a widget that might be hidden below the fold.
+    fn caption(frame: &egui::FullOutput, label: &str) -> Option<egui::Rect> {
+        fn find(shape: &egui::Shape, clip: egui::Rect, label: &str) -> Option<egui::Rect> {
+            match shape {
+                egui::Shape::Text(text) if text.galley.text() == label => {
+                    let rect = text.visual_bounding_rect();
+                    clip.contains_rect(rect).then_some(rect)
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(|s| find(s, clip, label)),
+                _ => None,
+            }
+        }
+        frame.shapes.iter().find_map(|s| find(&s.shape, s.clip_rect, label))
+    }
+
+    fn click(ctx: &egui::Context, app: &mut Launcher, pos: egui::Pos2) -> egui::FullOutput {
+        let button = |pressed| egui::Event::PointerButton {
+            pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE,
+        };
+        frame(ctx, app, vec![egui::Event::PointerMoved(pos), button(true)]);
+        frame(ctx, app, vec![button(false)])
+    }
+
+    #[test]
+    fn update_popup_waits_for_idle_and_keeps_its_recovery_actions_after_failure() {
+        let ctx = egui::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = Launcher::new(&cc, None, false, Rc::new(Cell::new(false)), false, Some(1.0)).unwrap();
+        app.launcher_update = Some(LauncherOffer {
+            tag: "v7.8.9".into(),
+            notes: format!("## Realm selection fix\n{}", "Long release notes.\n".repeat(100)),
+            state: UpdateState::Offered,
+        });
+        // Delayed discovery must not interrupt a queued or already-starting realm.
+        app.play_after_server = true;
+        assert!(caption(&frame(&ctx, &mut app, vec![]), "Update now").is_none());
+        app.play_after_server = false;
+        app.pending_local = Some(mpsc::channel().1);
+        assert!(caption(&frame(&ctx, &mut app, vec![]), "Update now").is_none());
+        app.pending_local = None;
+        frame(&ctx, &mut app, vec![]); // Let egui center its newly measured modal.
+        let shown = frame(&ctx, &mut app, vec![]);
+        for label in ["Launcher v7.8.9 is available", "Realm selection fix", "Update now", "Later"] {
+            assert!(caption(&shown, label).is_some(), "not visible: {label}");
+        }
+
+        // Stand in for a worker without downloading or spawning anything.
+        let (tx, rx) = mpsc::channel();
+        app.launcher_update.as_mut().unwrap().state = UpdateState::Installing(rx);
+        app.play();
+        app.play_locally();
+        assert!(!app.settings_page && app.message == INTRO, "neither play path can start");
+        let waiting = frame(&ctx, &mut app, vec![]);
+        assert!(caption(&waiting, "Later").is_none());
+        tx.send(Err("Folder is read-only.".into())).unwrap();
+        let failed = frame(&ctx, &mut app, vec![]);
+        for label in ["Could not update: Folder is read-only.", "Try again", "Later"] {
+            assert!(caption(&failed, label).is_some(), "not visible: {label}");
+        }
+        let link = caption(&failed, "Open official release page").unwrap().center();
+        let clicked = click(&ctx, &mut app, link);
+        assert!(clicked.platform_output.commands.iter().any(|cmd| matches!(cmd,
+            egui::OutputCommand::OpenUrl(url) if url.url == "https://github.com/FadedSociety/free-realms-launcher/releases/tag/v7.8.9"
+        )));
+        let later = caption(&clicked, "Later").unwrap().center();
+        click(&ctx, &mut app, later);
+        assert!(app.launcher_update.is_none());
     }
 }

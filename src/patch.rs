@@ -583,10 +583,18 @@ fn strip_cdn_beacon(body: &[u8]) -> Vec<u8> {
     [&body[..start], &body[end..]].concat()
 }
 
-/// L070: the community host's client manifest and file root (the source the community launcher
-/// installs from; the owner chose it 2026-10-28). Our releases never carry client files.
-pub const CLIENT_MANIFEST_URL: &str = "https://opensourcefreerealms.com/clientmanifest.xml";
-const CLIENT_FILES_URL: &str = "https://opensourcefreerealms.com/client/";
+/// L070: the client manifest and file root, each tried in order. The owner's bucket mirrors the
+/// community host's download (owner 2026-12-07, after a week the community asset host was gone);
+/// the community host (the source the community launcher installs from) is the fallback. Our
+/// releases never carry client files.
+pub const CLIENT_MANIFEST_URLS: [&str; 2] = [
+    "https://storage.googleapis.com/freerealmsexpanded-assets/client/v1/clientmanifest.xml",
+    "https://opensourcefreerealms.com/clientmanifest.xml",
+];
+pub(crate) const CLIENT_FILES_URLS: [&str; 2] = [
+    "https://storage.googleapis.com/freerealmsexpanded-assets/client/v1/client/",
+    "https://opensourcefreerealms.com/client/",
+];
 /// The client is about 0.9 GB in 1,788 files (2026-10-12 manifest); the caps leave room to grow.
 const CLIENT_LIMITS: Limits = Limits {
     files: 20_000,
@@ -594,9 +602,10 @@ const CLIENT_LIMITS: Limits = Limits {
     total: 16 * 1024 * 1024 * 1024,
 };
 
-/// L070: install or repair the whole client in `client` from the community host, resuming
-/// partial files. (R) XXH64 catches corruption, not a hostile host: the HTTPS host is trusted,
-/// as it is for the executable it serves.
+/// L070: install or repair the whole client in `client`, resuming partial files. The first
+/// manifest that answers is used; each file comes from the first host whose copy passes that
+/// manifest's size and XXH64. (R) XXH64 catches corruption, not a hostile host: the HTTPS hosts
+/// are trusted, as they are for the executable they serve.
 pub fn download_client(
     client: &Path,
     cancel: &AtomicBool,
@@ -605,19 +614,22 @@ pub fn download_client(
     cancelled(cancel)?;
     fs::create_dir_all(client).map_err(io_error)?;
     let root = root(client)?;
-    let manifest = Url::parse(CLIENT_MANIFEST_URL)?;
+    let manifests = CLIENT_MANIFEST_URLS.map(Url::parse);
     let mut error = "Could not fetch the client manifest.".to_owned();
     let mut files = None;
-    for attempt in 0..3 {
-        match fetch_bytes(&manifest, MANIFEST_LIMIT, cancel).and_then(|bytes| {
-            let text = String::from_utf8(bytes).map_err(|_| "Client manifest is not UTF-8.")?;
-            client_manifest(&text)
-        }) {
-            Ok(parsed) => {
-                files = Some(parsed);
-                break;
+    'fetch: for attempt in 0..3 {
+        for manifest in &manifests {
+            match manifest.clone().and_then(|url| {
+                let bytes = fetch_bytes(&url, MANIFEST_LIMIT, cancel)?;
+                let text = String::from_utf8(bytes).map_err(|_| "Client manifest is not UTF-8.")?;
+                client_manifest(&text)
+            }) {
+                Ok(parsed) => {
+                    files = Some(parsed);
+                    break 'fetch;
+                }
+                Err(e) => error = e,
             }
-            Err(e) => error = e,
         }
         backoff(attempt, cancel)?;
     }
@@ -626,14 +638,11 @@ pub fn download_client(
         phase: "Verifying",
         ..Default::default()
     };
-    install(
-        &root,
-        &files,
-        &[Url::parse(CLIENT_FILES_URL)?],
-        cancel,
-        status,
-        progress,
-    )
+    let urls = CLIENT_FILES_URLS
+        .iter()
+        .map(|u| Url::parse(u))
+        .collect::<Result<Vec<_>>>()?;
+    install(&root, &files, &urls, cancel, status, progress)
 }
 
 /// L070: `clientmanifest.xml`: nested `<Folder name>` elements holding `<File name size hash>`,
@@ -907,7 +916,7 @@ pub fn md5_upper(bytes: &[u8]) -> Result<String> {
     hash.finish_to(&mut digest)?;
     Ok(digest.iter().map(|b| format!("{b:02X}")).collect())
 }
-fn hash_reader(mut reader: impl Read, cancel: &AtomicBool) -> Result<String> {
+pub(crate) fn hash_reader(mut reader: impl Read, cancel: &AtomicBool) -> Result<String> {
     let mut hash = native::Hash::new()?;
     let mut buffer = [0; 64 * 1024];
     loop {
@@ -1285,7 +1294,7 @@ mod native {
 #[cfg(test)]
 mod tests {
     use super::{
-        CLIENT_FILES_URL, CLIENT_MANIFEST_URL, MANIFEST_LIMIT, Url, client_manifest, download,
+        CLIENT_FILES_URLS, CLIENT_MANIFEST_URLS, MANIFEST_LIMIT, Url, client_manifest, download,
         fetch_bytes, root, strip_cdn_beacon, xxh64,
     };
     use std::{fs, sync::atomic::AtomicBool};
@@ -1322,7 +1331,7 @@ mod tests {
     #[ignore = "live community host"]
     fn live_client_html_installs_through_the_cdn_beacon() {
         let manifest = fetch_bytes(
-            &Url::parse(CLIENT_MANIFEST_URL).unwrap(),
+            &Url::parse(CLIENT_MANIFEST_URLS[1]).unwrap(),
             MANIFEST_LIMIT,
             &AtomicBool::new(false),
         )
@@ -1335,7 +1344,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("osfr-cdn-beacon-{}", std::process::id()));
         fs::create_dir_all(dir.join("Resources").join("WebBrowser")).unwrap();
         let root = root(&dir).unwrap();
-        let url = Url::parse(CLIENT_FILES_URL).unwrap().file(&entry.path);
+        let url = Url::parse(CLIENT_FILES_URLS[1]).unwrap().file(&entry.path);
         let mut moved = 0;
         download(
             &root,
@@ -1353,18 +1362,20 @@ mod tests {
         fs::remove_dir_all(dir).ok();
     }
 
-    /// L070: the live community manifest parses whole (1,788 files on 2026-10-12) and lists the
-    /// executable and the DirectX DLL beside it.
+    /// L070: each live manifest (our bucket's mirror, then the community host's) parses whole
+    /// (1,788 files on 2026-10-12 and 2026-12-07) and lists the executable and the DirectX DLL beside it.
     #[test]
     #[ignore = "needs network"]
     fn live_client_manifest_parses() {
-        let url = Url::parse(super::CLIENT_MANIFEST_URL).unwrap();
-        let cancel = std::sync::atomic::AtomicBool::new(false);
-        let bytes = super::fetch_bytes(&url, super::MANIFEST_LIMIT, &cancel).unwrap();
-        let files = client_manifest(std::str::from_utf8(&bytes).unwrap()).unwrap();
-        assert!(files.len() > 1000, "{}", files.len());
-        for name in ["FreeRealms.exe", "d3dx9_31.dll"] {
-            assert!(files.iter().any(|f| f.path == name), "{name}");
+        for manifest in CLIENT_MANIFEST_URLS {
+            let url = Url::parse(manifest).unwrap();
+            let cancel = std::sync::atomic::AtomicBool::new(false);
+            let bytes = super::fetch_bytes(&url, super::MANIFEST_LIMIT, &cancel).unwrap();
+            let files = client_manifest(std::str::from_utf8(&bytes).unwrap()).unwrap();
+            assert!(files.len() > 1000, "{manifest}: {}", files.len());
+            for name in ["FreeRealms.exe", "d3dx9_31.dll"] {
+                assert!(files.iter().any(|f| f.path == name), "{manifest}: {name}");
+            }
         }
     }
 

@@ -153,15 +153,18 @@ impl Site {
     }
     /// Serve `bytes` as `tag`'s manifest with a signature from the test key.
     fn manifest(&self, tag: &str, bytes: Vec<u8>) {
+        self.signed_manifest(tag, "server", bytes);
+    }
+    fn signed_manifest(&self, tag: &str, kind: &str, bytes: Vec<u8>) {
         let signature = SigningKey::from_bytes(&SEED).sign(&bytes).to_bytes();
         self.route(
-            &format!("/download/{tag}/server-manifest.json.sig"),
+            &format!("/download/{tag}/{kind}-manifest.json.sig"),
             200,
             None,
             signature.to_vec(),
         );
         self.route(
-            &format!("/download/{tag}/server-manifest.json"),
+            &format!("/download/{tag}/{kind}-manifest.json"),
             200,
             None,
             bytes,
@@ -180,6 +183,24 @@ impl Site {
             serde_json::to_vec(&serde_json::json!({"version": 1, "tag": tag, "files": entries}))
                 .unwrap(),
         );
+    }
+    fn launcher_manifest(&self, signed_tag: &str, files: serde_json::Value) {
+        let manifest = serde_json::json!({"version": 1, "tag": signed_tag, "files": files});
+        self.signed_manifest(TAG, "launcher", serde_json::to_vec(&manifest).unwrap());
+    }
+    fn publish_launcher(&self, bytes: &[u8]) -> serde_json::Value {
+        let entry = serde_json::json!({
+            "path": "osfr-launcher.exe", "asset": "windows-x64.exe",
+            "size": bytes.len(), "sha256": patch::sha256(bytes).unwrap()
+        });
+        self.launcher_manifest(TAG, serde_json::json!([entry]));
+        self.route(&format!("/download/{TAG}/windows-x64.exe"), 302,
+            Some(format!("{}/blob/launcher?sig=a%3D", self.base)), Vec::new());
+        self.route("/blob/launcher", 200, None, bytes.to_vec());
+        entry
+    }
+    fn update(&self, exe: &Path) -> Result<release::LauncherUpdate, String> {
+        release::update_launcher(&self.source(), TAG, CURRENT, exe, &AtomicBool::new(false), |_| {})
     }
     fn source(&self) -> ReleaseSource {
         ReleaseSource {
@@ -606,4 +627,212 @@ fn a_crash_mid_swap_is_rolled_back_on_the_next_run() {
     fs::write(server.join("bin/new.dll"), b"half-installed").unwrap();
     site.sync(&server).unwrap(); // latest is still v1: rollback, then up to date
     assert_eq!(snapshot(&server), before);
+}
+
+const TAG: &str = "v1.10.0";
+const CURRENT: &str = "1.9.9";
+
+fn installed_launcher(folder: &Folder) -> PathBuf {
+    let exe = folder.0.join("My Launcher.exe");
+    fs::write(&exe, b"previous launcher").unwrap();
+    fs::write(folder.0.join("My Launcher.exe.old"), b"player's backup").unwrap();
+    exe
+}
+
+#[test]
+fn launcher_offers_only_strictly_newer_stable_versions_and_their_own_notes() {
+    let site = Site::new();
+    let cancel = AtomicBool::new(false);
+    for (tag, draft, prerelease, offered) in [
+        (TAG, false, false, true),
+        ("1.10.0+windows.2", false, false, true),
+        ("v1.9.9+other", false, false, false),
+        ("1.9.8", false, false, false),
+        ("1.10.0-beta.1", false, false, false),
+        ("1.010.0", false, false, false),
+        ("v1.10", false, false, false),
+        ("1.10.0/asset", false, false, false),
+        (TAG, false, true, false),
+        (TAG, true, false, false),
+    ] {
+        let json = serde_json::json!({
+            "tag_name": tag, "body": "These release notes", "draft": draft, "prerelease": prerelease
+        });
+        site.route("/repos/x/releases/latest", 200, None, serde_json::to_vec(&json).unwrap());
+        let result = release::launcher_offer(&site.source(), CURRENT, &cancel).unwrap();
+        assert_eq!(result, offered.then(|| (tag.into(), "These release notes".into())), "{tag}");
+    }
+    assert!(site.hits.lock().unwrap().iter().all(|p| p == "/repos/x/releases/latest"));
+}
+
+#[test]
+fn non_newer_launcher_cannot_be_installed_directly() {
+    let (folder, site) = (Folder::new(), Site::new());
+    let exe = installed_launcher(&folder);
+    let before = snapshot(&folder.0);
+    for tag in ["1.9.8", "v1.9.9", "1.9.9+build.2", "1.10.0-rc.1", "01.10.0"] {
+        assert!(release::update_launcher(&site.source(), tag, CURRENT, &exe,
+            &AtomicBool::new(false), |_| {}).is_err(), "{tag}");
+    }
+    assert!(site.hits.lock().unwrap().is_empty());
+    assert_eq!(snapshot(&folder.0), before);
+}
+
+#[test]
+fn signed_launcher_update_restarts_and_removes_only_its_own_backup() {
+    let (folder, site) = (Folder::new(), Site::new());
+    let exe = installed_launcher(&folder);
+    // Native Windows utility: with no arguments it exits with a syntax error, without a UI,
+    // network access, or player state. Wait for *our* child before removing its temporary image.
+    let utility = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32/where.exe");
+    let bytes = fs::read(utility).unwrap();
+    site.publish_launcher(&bytes);
+    let mut child = site.update(&exe).unwrap().restart().unwrap();
+    assert!(child.wait().unwrap().code().is_some());
+    assert_eq!(fs::read(&exe).unwrap(), bytes);
+    assert!(site.blob_hits() > 0);
+    release::remove_old_launcher(&exe);
+    assert_eq!(snapshot(&folder.0), vec![
+        ("My Launcher.exe".into(), bytes),
+        ("My Launcher.exe.old".into(), b"player's backup".to_vec()),
+    ]);
+}
+
+#[test]
+fn invalid_image_and_abandoned_restart_restore_original_launcher() {
+    let (folder, site) = (Folder::new(), Site::new());
+    let exe = installed_launcher(&folder);
+    let before = snapshot(&folder.0);
+    site.publish_launcher(b"signed but not a Windows executable");
+    let update = site.update(&exe).unwrap();
+    assert_ne!(fs::read(&exe).unwrap(), b"previous launcher");
+    assert!(update.restart().unwrap_err().contains("original launcher was restored"));
+    assert_eq!(snapshot(&folder.0), before);
+    drop(site.update(&exe).unwrap());
+    assert_eq!(snapshot(&folder.0), before);
+}
+
+#[test]
+fn launcher_requires_exact_signed_tag_one_nonempty_exe_and_a_safe_asset() {
+    let (folder, site) = (Folder::new(), Site::new());
+    let exe = installed_launcher(&folder);
+    let before = snapshot(&folder.0);
+    let entry = site.publish_launcher(b"new launcher");
+    for (tag, entries) in [
+        ("1.10.0", serde_json::json!([entry])), // equal precedence, different signed bytes
+        (TAG, serde_json::json!([])),
+        (TAG, serde_json::json!([entry, entry])),
+    ] {
+        site.launcher_manifest(tag, entries);
+        assert!(site.update(&exe).is_err());
+    }
+    for (field, invalid) in [
+        ("size", serde_json::json!(0)),
+        ("size", serde_json::json!(256_u64 * 1024 * 1024 + 1)),
+        ("sha256", serde_json::json!("not a sha256")),
+        ("path", serde_json::json!("renamed.exe")),
+        ("asset", serde_json::json!("../windows-x64.exe")),
+        ("asset", serde_json::Value::Null),
+    ] {
+        let mut bad = entry.clone();
+        bad[field] = invalid;
+        site.launcher_manifest(TAG, serde_json::json!([bad]));
+        assert!(site.update(&exe).is_err(), "{field}");
+    }
+    assert_eq!(site.blob_hits(), 0);
+    assert_eq!(snapshot(&folder.0), before);
+}
+
+#[test]
+fn wrong_signature_corrupt_download_and_offsite_redirect_preserve_the_launcher() {
+    let (folder, site) = (Folder::new(), Site::new());
+    let exe = installed_launcher(&folder);
+    let before = snapshot(&folder.0);
+    let bytes = b"new launcher";
+    site.publish_launcher(bytes);
+    let mut source = site.source();
+    source.key = SigningKey::from_bytes(&[8; 32]).verifying_key().to_bytes();
+    let result = release::update_launcher(&source, TAG, CURRENT, &exe, &AtomicBool::new(false), |_| {});
+    assert!(result.err().unwrap().contains("not signed"));
+    assert_eq!(site.blob_hits(), 0);
+    for bad in [&b"bad launcher"[..], b"short"] {
+        site.route("/blob/launcher", 200, None, bad.to_vec());
+        assert!(site.update(&exe).is_err());
+        assert_eq!(snapshot(&folder.0), before);
+    }
+    site.route(&format!("/download/{TAG}/windows-x64.exe"), 302,
+        Some("https://untrusted.invalid/file.exe".into()), Vec::new());
+    assert!(site.update(&exe).err().unwrap().contains("redirect"));
+    assert_eq!(snapshot(&folder.0), before);
+}
+
+#[test]
+fn read_only_or_locked_executable_remains_intact() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let (folder, site) = (Folder::new(), Site::new());
+    let exe = installed_launcher(&folder);
+    let before = snapshot(&folder.0);
+    site.publish_launcher(b"new launcher");
+    let original = fs::metadata(&exe).unwrap().permissions();
+    let mut read_only = original.clone();
+    read_only.set_readonly(true);
+    fs::set_permissions(&exe, read_only).unwrap();
+    let refused = site.update(&exe).is_err();
+    fs::set_permissions(&exe, original).unwrap();
+    assert!(refused);
+    // Permit reads but deny rename/delete, as another process or scanner might do.
+    let lock = fs::OpenOptions::new().read(true).share_mode(1).open(&exe).unwrap();
+    assert!(site.update(&exe).is_err());
+    drop(lock);
+    assert_eq!(snapshot(&folder.0), before);
+}
+
+#[test]
+fn staging_hard_links_are_neither_reused_nor_removed() {
+    let (folder, site) = (Folder::new(), Site::new());
+    let exe = installed_launcher(&folder);
+    let dir = folder.0.join("My Launcher.exe.osfr-update");
+    fs::create_dir(&dir).unwrap();
+    let player = folder.0.join("player-save");
+    fs::write(&player, b"untouched").unwrap();
+    site.publish_launcher(b"new launcher");
+    for file in ["osfr-launcher.exe", "osfr-launcher.exe.osfr-part"] {
+        let link = dir.join(file);
+        fs::hard_link(&player, &link).unwrap();
+        assert!(site.update(&exe).is_err());
+        assert_eq!(fs::read(&player).unwrap(), b"untouched");
+        assert_eq!(fs::read(&link).unwrap(), b"untouched");
+        fs::remove_file(link).unwrap();
+    }
+    let hash = patch::sha256(&fs::read(&exe).unwrap()).unwrap();
+    let backup = dir.join(format!("previous-for-{hash}.exe"));
+    fs::hard_link(&player, &backup).unwrap();
+    release::remove_old_launcher(&exe);
+    assert_eq!(fs::read(backup).unwrap(), b"untouched");
+    assert_eq!(fs::read(exe).unwrap(), b"previous launcher");
+}
+
+#[test]
+fn staging_directory_junction_is_not_followed_or_removed() {
+    use std::os::windows::process::CommandExt;
+    let (folder, outside, site) = (Folder::new(), Folder::new(), Site::new());
+    let exe = installed_launcher(&folder);
+    let stage = folder.0.join("My Launcher.exe.osfr-update");
+    let hash = patch::sha256(b"previous launcher").unwrap();
+    let canary = outside.0.join(format!("previous-for-{hash}.exe"));
+    fs::write(&canary, b"unrelated executable").unwrap();
+    let result = std::process::Command::new("cmd")
+        .creation_flags(0x0800_0000)
+        .args(["/d", "/c", "mklink", "/J"])
+        .arg(&stage)
+        .arg(&outside.0)
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    site.publish_launcher(b"new launcher");
+    assert!(site.update(&exe).is_err());
+    release::remove_old_launcher(&exe);
+    assert_eq!(fs::read(canary).unwrap(), b"unrelated executable");
+    assert_eq!(fs::read(exe).unwrap(), b"previous launcher");
+    fs::remove_dir(stage).unwrap(); // only this test's junction, not its target
 }

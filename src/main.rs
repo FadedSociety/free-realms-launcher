@@ -575,6 +575,31 @@ fn next_focus_index(current: Option<usize>, len: usize, forward: bool) -> Option
     })
 }
 
+/// The notes and tag come from the same release response. Keep them until the user says Later.
+struct LauncherOffer {
+    tag: String,
+    notes: String,
+    state: UpdateState,
+}
+
+enum UpdateState {
+    Offered,
+    Installing(mpsc::Receiver<Result<(), String>>),
+    Failed(String),
+    Restarting,
+}
+
+/// One-shot background lookups must release their idle gate even if the worker exits early.
+fn take_reply<T>(slot: &mut Option<mpsc::Receiver<T>>) -> Option<T> {
+    let reply = match slot.as_ref()?.try_recv() {
+        Ok(value) => Some(value),
+        Err(mpsc::TryRecvError::Empty) => return None,
+        Err(mpsc::TryRecvError::Disconnected) => None,
+    };
+    *slot = None;
+    reply
+}
+
 pub(crate) struct Launcher {
     banner: egui::TextureHandle,
     art: theme::UiArt,
@@ -646,6 +671,8 @@ pub(crate) struct Launcher {
     launcher_dir: Option<PathBuf>,
     release: ReleaseSource,
     server_job: Option<ServerJob>,
+    launcher_update: Option<LauncherOffer>,
+    launcher_update_rx: Option<mpsc::Receiver<Result<Option<(String, String)>, String>>>,
     /// A79: PLAY found no server and started its download; a successful install starts the realm.
     play_after_server: bool,
     message: String,
@@ -737,17 +764,7 @@ impl Launcher {
             font_client: String::new(),
             game_font: false,
             news: Vec::new(),
-            news_rx: {
-                let (tx, rx) = mpsc::channel();
-                let ctx = cc.egui_ctx.clone();
-                std::thread::spawn(move || {
-                    if let Ok(items) = osfr_launcher::release::fetch_news(8) {
-                        let _ = tx.send(items);
-                        ctx.request_repaint();
-                    }
-                });
-                Some(rx)
-            },
+            news_rx: None,
             controller_on: true,
             controller,
             controller_status,
@@ -755,9 +772,11 @@ impl Launcher {
             child: None,
             local: None,
             pending_local: None,
-            launcher_dir: launcher_folder(screenshot.is_none()),
+            launcher_dir: None,
             release: ReleaseSource::default(),
             server_job: None,
+            launcher_update: None,
+            launcher_update_rx: None,
             play_after_server: false,
             message: INTRO.into(),
             screenshot,
@@ -768,7 +787,7 @@ impl Launcher {
             focus_play_on_start,
             focus_play_requested: false,
             test_vine_growth,
-            profiles: saved_profiles(),
+            profiles: Vec::new(),
             patch_job: None,
             patch_progress: Arc::new(Mutex::new(Progress::default())),
             patch_attempt: None,
@@ -784,9 +803,39 @@ impl Launcher {
         })
     }
 
+    fn start_release_checks(&mut self, ctx: &egui::Context) {
+        let (tx, rx) = mpsc::channel();
+        self.news_rx = Some(rx);
+        let news_ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(release::fetch_news(8).unwrap_or_default());
+            news_ctx.request_repaint();
+        });
+        if self.screenshot.is_none() {
+            let (tx, rx) = mpsc::channel();
+            self.launcher_update_rx = Some(rx);
+            let ctx = ctx.clone();
+            std::thread::spawn(move || {
+                if let Ok(exe) = std::env::current_exe() {
+                    release::remove_old_launcher(&exe);
+                }
+                let _ = tx.send(release::launcher_offer(
+                    &ReleaseSource::launcher(),
+                    env!("CARGO_PKG_VERSION"),
+                    &AtomicBool::new(false),
+                ));
+                ctx.request_repaint();
+            });
+        }
+    }
+
     fn play(&mut self) {
         // A screenshot run cannot prepare files or launch a child, even by pad.
-        if self.screenshot.is_some() || self.pending.is_some() || self.child.is_some() {
+        if self.screenshot.is_some()
+            || self.update_installing()
+            || self.pending.is_some()
+            || self.child.is_some()
+        {
             return;
         }
         if self.client_job.is_some() {
@@ -877,6 +926,7 @@ impl Launcher {
     /// `poll_server` starts the realm, so one press is enough.
     fn play_locally(&mut self) {
         if self.screenshot.is_some()
+            || self.update_installing()
             || self.pending.is_some()
             || self.pending_local.is_some()
             || self.child.is_some()
@@ -968,7 +1018,7 @@ impl Launcher {
         let Some(root) = self.launcher_dir.clone() else {
             return;
         };
-        if self.screenshot.is_some() || self.server_job.is_some() {
+        if self.screenshot.is_some() || self.update_installing() || self.server_job.is_some() {
             return;
         }
         let had_server = LocalSettings::packaged(&root).missing().is_empty();
@@ -994,8 +1044,81 @@ impl Launcher {
         });
     }
 
-    /// On start, an installed server is checked for a newer release. Nothing is downloaded when
-    /// there is no server yet (that waits for the first Play locally), and nothing is launched.
+    fn idle_for_launcher_update(&self) -> bool {
+        self.pending.is_none()
+            && self.pending_local.is_none()
+            && self.child.is_none()
+            && self.local.is_none()
+            && !self.play_after_server
+            && self.server_job.is_none()
+            && self.client_job.is_none()
+            && self.patch_job.is_none()
+            && self.news_rx.is_none()
+            && self.browser_rx.is_none()
+            && self.ip_rx.is_none()
+            && self.announce_rx.is_none()
+    }
+
+    fn update_installing(&self) -> bool {
+        self.launcher_update.as_ref().is_some_and(|offer| {
+            matches!(offer.state, UpdateState::Installing(_) | UpdateState::Restarting)
+        })
+    }
+
+    fn show_update(&self) -> bool {
+        self.launcher_update.is_some() && (self.update_installing() || self.idle_for_launcher_update())
+    }
+
+    fn start_launcher_update(&mut self, ctx: &egui::Context) {
+        if self.screenshot.is_some() || !self.idle_for_launcher_update() || self.update_installing() {
+            return;
+        }
+        let Some(offer) = self.launcher_update.as_mut() else { return };
+        let tag = offer.tag.clone();
+        let (tx, rx) = mpsc::channel();
+        let ctx = ctx.clone();
+        offer.state = UpdateState::Installing(rx);
+        std::thread::spawn(move || {
+            let result = std::env::current_exe()
+                .map_err(|e| format!("Could not locate the running launcher: {e}"))
+                .and_then(|exe| release::update_launcher(
+                    &ReleaseSource::launcher(),
+                    &tag,
+                    env!("CARGO_PKG_VERSION"),
+                    &exe,
+                    &AtomicBool::new(false),
+                    |_| {},
+                ))
+                .and_then(|installed| installed.restart())
+                .map(drop);
+            let _ = tx.send(result);
+            ctx.request_repaint();
+        });
+    }
+
+    fn poll_launcher_update(&mut self, ctx: &egui::Context) {
+        let Some(offer) = self.launcher_update.as_mut() else { return };
+        let UpdateState::Installing(job) = &offer.state else { return };
+        let result = job.try_recv();
+        // Don't terminate a worker in the middle of the verified swap or its rollback.
+        if !matches!(result, Ok(Ok(()))) && ctx.input(|i| i.viewport().close_requested()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
+        let result = match result {
+            Ok(result) => result,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => Err("The update worker stopped.".into()),
+        };
+        offer.state = match result {
+            Ok(()) => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                UpdateState::Restarting
+            }
+            Err(error) => UpdateState::Failed(error),
+        };
+    }
+
+    /// On start, check an already installed server. First-time installation waits for Play.
     fn check_server_on_start(&mut self) {
         let installed = self
             .launcher_dir
@@ -1048,7 +1171,7 @@ impl Launcher {
         let Some(root) = self.launcher_dir.clone() else {
             return;
         };
-        if self.screenshot.is_some() || self.client_job.is_some() {
+        if self.screenshot.is_some() || self.update_installing() || self.client_job.is_some() {
             return;
         }
         let folder = root.join("client");
@@ -1200,6 +1323,7 @@ impl Launcher {
 
     fn start_patch(&mut self) {
         if self.screenshot.is_some()
+            || self.update_installing()
             || self.patch_job.is_some()
             || self.pending.is_some()
             || self.child.is_some()
@@ -1377,13 +1501,29 @@ impl Launcher {
             }
             .into();
         }
+        let modal = self.show_update();
         for action in actions {
             match action {
                 Navigation::Previous | Navigation::Next | Navigation::Left | Navigation::Right => {
+                    if modal {
+                        let direction = if matches!(action, Navigation::Next | Navigation::Right) {
+                            egui::FocusDirection::Next
+                        } else {
+                            egui::FocusDirection::Previous
+                        };
+                        ctx.memory_mut(|m| m.move_focus(direction));
+                        continue;
+                    }
                     self.move_controller_focus(
                         ctx,
                         matches!(action, Navigation::Next | Navigation::Right),
                     );
+                }
+                Navigation::Back | Navigation::Settings if modal => {
+                    if !self.update_installing() {
+                        self.launcher_update = None;
+                    }
+                    return;
                 }
                 Navigation::Back => {
                     self.settings_page = false;
@@ -1416,7 +1556,7 @@ impl Launcher {
                 }
             }
         }
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        if !modal && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.settings_page = false;
         }
     }
@@ -1729,6 +1869,7 @@ impl eframe::App for Launcher {
         let capture_waiting = self.screenshot.is_some() && !self.screenshot_requested;
         if self.controller_on
             || self.pending.is_some()
+            || self.pending_local.is_some()
             || self.patch_job.is_some()
             || self.server_job.is_some()
             || self.client_job.is_some()
@@ -1736,6 +1877,9 @@ impl eframe::App for Launcher {
             || capture_waiting
         {
             ctx.request_repaint_after(Duration::from_millis(33));
+        }
+        if self.child.is_some() || self.announce_rx.is_some() || self.update_installing() {
+            ctx.request_repaint_after(Duration::from_millis(250));
         }
         // Redesign 2026-10-30: the whole UI scales with the window around the default 940x790
         // (handhelds shrink to 0.8, a maximised widescreen grows to 1.5). v0.3.2: the size comes from
@@ -1761,24 +1905,41 @@ impl eframe::App for Launcher {
                 theme::set_fonts(ctx, font);
             }
         }
-        if let Some(Ok(ip)) = self.ip_rx.as_ref().map(|rx| rx.try_recv()) {
-            self.ip_rx = None;
+        if let Some(ip) = take_reply(&mut self.ip_rx) {
             match ip {
                 Some(ip) => self.host_public = ip.to_string(),
                 None => self.message = "Could not look up your public IP; type it in.".into(),
             }
         }
         self.save_prefs();
-        if let Some(Ok(text)) = self.announce_rx.as_ref().map(|rx| rx.try_recv()) {
-            self.message = text;
+        if let Some(rx) = &self.announce_rx {
+            match rx.try_recv() {
+                Ok(text) => self.message = text,
+                Err(mpsc::TryRecvError::Disconnected) => self.announce_rx = None,
+                Err(mpsc::TryRecvError::Empty) => (),
+            }
         }
-        if let Some(Ok(items)) = self.news_rx.as_ref().map(|rx| rx.try_recv()) {
+        if let Some(result) = take_reply(&mut self.browser_rx) {
+            match result {
+                Ok(list) => self.browser = list,
+                Err(error) => self.message = format!("Server list: {error}"),
+            }
+        }
+        if let Some(items) = take_reply(&mut self.news_rx) {
             if self.notes_preview {
                 self.news_open = items.first().cloned();
             }
             self.news = items;
-            self.news_rx = None;
         }
+        if let Some(result) = take_reply(&mut self.launcher_update_rx) {
+            match result {
+                Ok(found) => self.launcher_update = found.map(|(tag, notes)| LauncherOffer {
+                    tag, notes, state: UpdateState::Offered,
+                }),
+                Err(error) => log::warn!("Could not check for launcher updates: {error}"),
+            }
+        }
+        self.poll_launcher_update(ctx);
         self.navigation(ctx);
         self.poll_patch();
         self.poll_server();
@@ -2041,6 +2202,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 test_vine_growth,
             )
             .map_err(std::io::Error::other)?;
+            launcher.launcher_dir = launcher_folder(launcher.screenshot.is_none());
+            if launcher.screenshot.is_none() {
+                launcher.profiles = saved_profiles();
+            }
+            launcher.start_release_checks(&cc.egui_ctx);
             launcher.load_prefs();
             // Screenshots skip the saved prefs, so they show the welcome only when asked to.
             launcher.welcome_open =

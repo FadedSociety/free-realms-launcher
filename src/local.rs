@@ -122,7 +122,6 @@ pub const CREATOR_OVERLAY: [(&str, &str); 22] = [
         "adb407d869408fc37bef6a9283d27c331ab92c9e3114f9146b04fbd67f99b06e",
     ),
 ];
-const OVERLAY_HOST: &str = "https://opensourcefreerealms.com/client/";
 /// Larger than any overlay file (the biggest scene chunk is a few MB).
 const OVERLAY_FILE_LIMIT: u64 = 64 << 20;
 
@@ -137,15 +136,22 @@ pub fn ensure_creator_overlay(client: &Path) -> io::Result<()> {
         {
             continue;
         }
-        let url =
-            crate::patch::Url::parse(&format!("{OVERLAY_HOST}{path}")).map_err(io::Error::other)?;
-        let bytes = crate::patch::fetch_bytes(&url, OVERLAY_FILE_LIMIT, &cancel)
-            .map_err(|e| io::Error::other(format!("Could not download {path}: {e}")))?;
-        if crate::patch::sha256(&bytes).map_err(io::Error::other)? != pin {
-            return Err(io::Error::other(format!(
-                "{path} from the community host does not match its pin"
-            )));
+        // The first host whose copy matches the pin (the owner's bucket, then the community host).
+        let mut found = Err(io::Error::other(format!("Could not download {path}")));
+        for host in crate::patch::CLIENT_FILES_URLS {
+            let url = crate::patch::Url::parse(&format!("{host}{path}")).map_err(io::Error::other)?;
+            found = match crate::patch::fetch_bytes(&url, OVERLAY_FILE_LIMIT, &cancel) {
+                Ok(bytes) if crate::patch::sha256(&bytes).map_err(io::Error::other)? == pin => {
+                    Ok(bytes)
+                }
+                Ok(_) => Err(io::Error::other(format!("{path} does not match its pin"))),
+                Err(e) => Err(io::Error::other(format!("Could not download {path}: {e}"))),
+            };
+            if found.is_ok() {
+                break;
+            }
         }
+        let bytes = found?;
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)?;
         }

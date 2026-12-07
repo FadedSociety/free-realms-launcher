@@ -2106,7 +2106,7 @@ dependencies = [
 
 [[package]]
 name = "osfr-launcher"
-version = "0.3.19"
+version = "0.3.20"
 dependencies = [
  "ed25519-dalek",
  "eframe",
@@ -2115,6 +2115,7 @@ dependencies = [
  "image",
  "log",
  "miniz_oxide 0.8.9",
+ "semver",
  "serde",
  "serde_json",
  "subtle",

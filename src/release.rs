@@ -15,15 +15,17 @@ use crate::{
     Result, bounded_read, hard_link, io_error, no_link,
     patch::{
         Entry, Limits, MANIFEST_LIMIT, Manifest, Progress, Url, backoff, cancelled, download,
-        fetch_bytes, matches, parse, root, target, valid_path,
+        fetch_bytes, hash_reader, matches, parse, root, target, valid_path,
     },
 };
 use ed25519_dalek::{Signature, VerifyingKey};
+use semver::Version;
 use serde::Deserialize;
 use std::{
     collections::BTreeSet,
-    fs::{self, File},
+    fs::{self, File, OpenOptions},
     io::Write,
+    os::windows::{fs::OpenOptionsExt, process::CommandExt},
     path::{Path, PathBuf},
     sync::atomic::AtomicBool,
 };
@@ -417,6 +419,343 @@ pub fn sync(
         files_downloaded: files,
         bytes_downloaded: bytes,
     })
+}
+
+/// A82 (owner 2026-12-02): the launcher updates itself when the player accepts the popup. Its
+/// releases carry `launcher-manifest.json`, signed with the same release key as the server's and
+/// naming one file, the exe. Nothing downloaded runs until that signature and the exe's size and
+/// SHA-256 check out.
+pub const LAUNCHER_REPO: &str = "FadedSociety/free-realms-launcher";
+const LAUNCHER_MANIFEST: &str = "launcher-manifest.json";
+const LAUNCHER_SIGNATURE: &str = "launcher-manifest.json.sig";
+const LAUNCHER_EXE: &str = "osfr-launcher.exe";
+const PREVIOUS_PREFIX: &str = "previous-for-";
+const LAUNCHER_LIMITS: Limits = Limits {
+    files: 1,
+    file: 256 << 20,
+    total: 256 << 20,
+};
+
+impl ReleaseSource {
+    /// The launcher's own releases.
+    pub fn launcher() -> Self {
+        Self {
+            api_url: format!("https://api.github.com/repos/{LAUNCHER_REPO}/releases/latest"),
+            download_base: format!("https://github.com/{LAUNCHER_REPO}/releases/download"),
+            key: RELEASE_KEY,
+        }
+    }
+}
+
+/// Only stable SemVer releases are offered. Git tags may have one `v` prefix;
+/// build metadata identifies bytes but does not change version precedence.
+fn newer(tag: &str, current: &str) -> bool {
+    let parse = |s: &str| Version::parse(s.strip_prefix('v').unwrap_or(s));
+    tag.len() <= 64
+        && matches!((parse(tag), parse(current)), (Ok(new), Ok(old))
+            if new.pre.is_empty() && new.cmp_precedence(&old).is_gt())
+}
+
+/// The tag and notes from the *same* latest-release response. Checking never downloads an asset.
+pub fn launcher_offer(
+    source: &ReleaseSource,
+    current: &str,
+    cancel: &AtomicBool,
+) -> Result<Option<(String, String)>> {
+    #[derive(Deserialize)]
+    struct Latest {
+        tag_name: String,
+        body: Option<String>,
+        #[serde(default)]
+        draft: bool,
+        #[serde(default)]
+        prerelease: bool,
+    }
+    cancelled(cancel)?;
+    let api = Url::release(&source.api_url)?;
+    let latest: Latest = serde_json::from_slice(&fetch_bytes(&api, API_LIMIT, cancel)?)
+        .map_err(|_| "Invalid launcher release information from GitHub.")?;
+    Ok((!latest.draft && !latest.prerelease && newer(&latest.tag_name, current))
+        .then(|| (latest.tag_name, latest.body.unwrap_or_default())))
+}
+
+/// The latest launcher release's tag when it is newer than `current` (this build's version).
+pub fn newer_launcher(
+    source: &ReleaseSource,
+    current: &str,
+    cancel: &AtomicBool,
+) -> Result<Option<String>> {
+    Ok(launcher_offer(source, current, cancel)?.map(|(tag, _)| tag))
+}
+
+/// Install the signed launcher at `exe`. Keep the returned transaction until
+/// [`LauncherUpdate::restart`]; dropping it without restarting restores the previous image.
+pub fn update_launcher(
+    source: &ReleaseSource,
+    tag: &str,
+    current: &str,
+    exe: &Path,
+    cancel: &AtomicBool,
+    mut progress: impl FnMut(&Progress),
+) -> Result<LauncherUpdate> {
+    if !newer(tag, current) {
+        return Err("That launcher release is not newer than this one.".into());
+    }
+    let base = source.download_base.trim_end_matches('/');
+    let asset_url = |asset: &str| Url::release(&format!("{base}/{tag}/{asset}"));
+    let manifest_url = asset_url(LAUNCHER_MANIFEST)?;
+    let signature_url = asset_url(LAUNCHER_SIGNATURE)?;
+    let mut status = Progress {
+        phase: "Checking",
+        ..Default::default()
+    };
+    progress(&status);
+    let raw = attempt(cancel, 3, || {
+        fetch_bytes(&manifest_url, MANIFEST_LIMIT, cancel)
+    })?;
+    let signature = attempt(cancel, 3, || {
+        fetch_bytes(&signature_url, 64, cancel)
+    })?;
+    verify(&source.key, &raw, &signature)
+        .map_err(|_| "The launcher download is not signed by the release key.".to_owned())?;
+    let manifest = parse(&raw, &LAUNCHER_LIMITS)?;
+    if manifest.tag.as_deref() != Some(tag) {
+        return Err("The launcher manifest is for a different release.".into());
+    }
+    let [entry]: [Entry; 1] = manifest.files.try_into()
+        .map_err(|_| "The launcher manifest must name only the launcher.")?;
+    let asset = entry.asset.as_deref().filter(|a| valid_name(a, 100));
+    let (Some(asset), LAUNCHER_EXE) = (asset, entry.path.as_str()) else {
+        return Err("The launcher manifest must name only the launcher.".into());
+    };
+    if entry.size == 0 {
+        return Err("The launcher manifest names an empty executable.".into());
+    }
+    let url = asset_url(asset)?;
+    let folder = root(exe.parent().ok_or("The launcher has no folder.")?)?;
+    let exe = folder.join(exe.file_name().ok_or("The launcher has no file name.")?);
+    writable_launcher(&exe)?;
+    let mut stage = LauncherStage::open(&exe, true)?;
+    if stage.has_backup()? {
+        return Err("A previous launcher update still has its backup. Restart the launcher before updating again.".into());
+    }
+    let staged = target(&stage.dir, LAUNCHER_EXE)?;
+    target(&stage.dir, &format!("{LAUNCHER_EXE}.osfr-part"))?;
+    if !matches(&staged, &entry, cancel)? {
+        stage.downloading = true;
+        status.phase = "Downloading";
+        status.files_total = 1;
+        status.bytes_total = entry.size;
+        status.current_file = entry.path.clone();
+        progress(&status);
+        let mut bytes = 0;
+        attempt(cancel, 3, || {
+            root(&stage.dir)?;
+            download(
+                &stage.dir,
+                &entry,
+                &url,
+                cancel,
+                |received| {
+                    status.bytes_done = received;
+                    progress(&status);
+                },
+                &mut bytes,
+            )
+        })?;
+        // Recheck the paths after progress callbacks and before moving the running image.
+        root(&stage.dir)?;
+        if !matches(&target(&stage.dir, LAUNCHER_EXE)?, &entry, cancel)? {
+            return Err("The downloaded launcher failed its check.".into());
+        }
+    }
+    writable_launcher(&exe)?;
+    cancelled(cancel)?;
+    let previous = format!("{PREVIOUS_PREFIX}{}.exe", entry.sha256.to_ascii_lowercase());
+    let backup = target(&stage.dir, &previous)?;
+    if backup.try_exists().map_err(io_error)? {
+        return Err("The launcher update backup is already in use.".into());
+    }
+    fs::rename(&exe, backup).map_err(|_| "Could not move the current launcher. Close other copies and check folder permissions.")?;
+    let mut update = LauncherUpdate { exe, stage, entry, previous, pending: true };
+    if fs::rename(staged, &update.exe).is_err() {
+        return Err(update.undo("Could not install the verified launcher."));
+    }
+    update.stage.downloading = false; // both staged names were moved, not ours to unlink now
+    Ok(update)
+}
+
+fn writable_launcher(exe: &Path) -> Result<()> {
+    let meta = no_link(exe)?;
+    if !meta.is_file() || meta.permissions().readonly() || hard_link(exe)? {
+        return Err("The launcher must be a writable, ordinary file. Check its folder permissions.".into());
+    }
+    Ok(())
+}
+
+fn sibling(exe: &Path, suffix: &str) -> PathBuf {
+    let mut name = exe.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+// Windows cannot overwrite a running image. Keep the old image in a directory reserved for
+// this particular executable, on the same volume. Never use the user's `<exe>.old` or recursively
+// remove anything. The exclusive, create-new lock vanishes on *handle close*, even after a crash.
+struct LauncherStage {
+    dir: PathBuf,
+    _lock: File,
+    downloading: bool,
+}
+
+impl LauncherStage {
+    fn open(exe: &Path, create: bool) -> Result<Self> {
+        root(exe.parent().ok_or("The launcher has no folder.")?)?;
+        let lock_path = sibling(exe, ".osfr-update.lock");
+        // The replacement's startup cleanup may race its parent returning from spawn().
+        // Wait for that lock only; an installer must not queue behind another installer.
+        let mut retries = if create { 0 } else { 9 };
+        let lock = loop {
+            match OpenOptions::new().write(true).create_new(true).share_mode(0)
+                .custom_flags(0x0400_0000) // FILE_FLAG_DELETE_ON_CLOSE
+                .open(&lock_path)
+            {
+                Ok(file) => break file,
+                Err(e) if retries > 0 && matches!(e.raw_os_error(), Some(32 | 80 | 183)) => {
+                    retries -= 1;
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+                Err(_) => return Err("Cannot reserve the launcher update. Close other copies and check folder permissions.".into()),
+            }
+        };
+        let dir = sibling(exe, ".osfr-update");
+        if create {
+            match fs::create_dir(&dir) {
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
+                result => result.map_err(io_error)?,
+            }
+        }
+        Ok(Self { dir: root(&dir)?, _lock: lock, downloading: false })
+    }
+
+    fn has_backup(&self) -> Result<bool> {
+        for item in fs::read_dir(&self.dir).map_err(io_error)? {
+            if item.map_err(io_error)?.file_name().to_string_lossy().starts_with(PREVIOUS_PREFIX) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+
+impl Drop for LauncherStage {
+    fn drop(&mut self) {
+        if root(&self.dir).is_err() {
+            return;
+        }
+        if self.downloading {
+            for name in [LAUNCHER_EXE, &format!("{LAUNCHER_EXE}.osfr-part")] {
+                if let Ok(path) = target(&self.dir, name) {
+                    let _ = fs::remove_file(path);
+                }
+            }
+        }
+        let _ = fs::remove_dir(&self.dir); // only when empty
+    }
+}
+
+#[must_use = "call restart to commit the launcher update"]
+pub struct LauncherUpdate {
+    exe: PathBuf,
+    stage: LauncherStage,
+    previous: String,
+    entry: Entry,
+    pending: bool,
+}
+
+impl LauncherUpdate {
+    /// Spawn the verified replacement at the original path. Spawn failure restores the old
+    /// launcher without closing this process. On success the caller may close its own window.
+    pub fn restart(mut self) -> Result<std::process::Child> {
+        let launch = || {
+            root(&self.stage.dir)?;
+            writable_launcher(&self.exe)?;
+            if !matches(&self.exe, &self.entry, &AtomicBool::new(false))? {
+                return Err("The installed launcher changed before restart.".into());
+            }
+            std::process::Command::new(&self.exe)
+                .creation_flags(0x0800_0000) // CREATE_NO_WINDOW for console builds; ignored by GUI apps
+                .spawn()
+                .map_err(|e| format!("The new launcher did not start: {e}"))
+        };
+        match launch() {
+            Ok(child) => {
+                self.pending = false;
+                Ok(child)
+            }
+            Err(e) => Err(self.undo(&e)),
+        }
+    }
+
+    fn restore(&mut self) -> Result<()> {
+        self.pending = false;
+        root(&self.stage.dir)?;
+        let backup = target(&self.stage.dir, &self.previous)?;
+        // If install failed before the second rename there is no destination yet. Otherwise
+        // overwrite only our own verified image, not a file/link put there since the swap.
+        match fs::symlink_metadata(&self.exe) {
+            Ok(_) => {
+                writable_launcher(&self.exe)?;
+                if !matches(&self.exe, &self.entry, &AtomicBool::new(false))? {
+                    return Err("The launcher was changed by another program.".into());
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            Err(e) => return Err(io_error(e)),
+        }
+        fs::rename(backup, &self.exe).map_err(io_error)
+    }
+
+    fn undo(&mut self, reason: &str) -> String {
+        if self.restore().is_ok() {
+            format!("{reason} The original launcher was restored.")
+        } else {
+            format!("{reason} Could not restore automatically. Look for {} in the folder ending in .osfr-update beside the launcher.", self.previous)
+        }
+    }
+}
+
+impl Drop for LauncherUpdate {
+    fn drop(&mut self) {
+        if self.pending && self.restore().is_err() {
+            log::error!("Could not restore the previous launcher from its update folder.");
+        }
+    }
+}
+
+/// On startup remove only the dedicated backup for the exact installed bytes, never a sibling
+/// `.old` or an unverified link. If the previous process still has its image open, retry briefly;
+/// a persistent sharing violation leaves the backup for a later startup.
+pub fn remove_old_launcher(exe: &Path) {
+    if !sibling(exe, ".osfr-update").is_dir() {
+        return;
+    }
+    let Ok(stage) = LauncherStage::open(exe, false) else { return };
+    if stage.has_backup() != Ok(true) || !no_link(exe).is_ok_and(|m| m.is_file()) {
+        return;
+    }
+    let Ok(file) = File::open(exe) else { return };
+    let Ok(hash) = hash_reader(file, &AtomicBool::new(false)) else { return };
+    let previous = format!("{PREVIOUS_PREFIX}{hash}.exe");
+    for attempt in 0..10 {
+        if root(&stage.dir).is_err() { return }
+        let Ok(path) = target(&stage.dir, &previous) else { return };
+        match fs::remove_file(path) {
+            Err(e) if matches!(e.raw_os_error(), Some(5 | 32)) && attempt < 9 =>
+                std::thread::sleep(std::time::Duration::from_millis(100)),
+            _ => return,
+        }
+    }
 }
 
 #[cfg(test)]

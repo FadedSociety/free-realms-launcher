@@ -703,7 +703,9 @@ fn a_community_client_streams_its_world_from_the_community_asset_server() {
     assert!(plan.assets.is_none(), "no responder for a client that reads assets locally");
     plan.apply().unwrap();
     let baseline = fs::read_to_string(scratch.0.join("Baseline.ini")).unwrap();
-    assert!(baseline.contains("IndirectServerAddress=http://osfr.editz.dev/assets"));
+    assert!(baseline.contains(
+        "IndirectServerAddress=http://storage.googleapis.com/freerealmsexpanded-assets/assets/v1"
+    ));
     assert!(baseline.contains("Server=127.0.0.1:20042"));
 }
 

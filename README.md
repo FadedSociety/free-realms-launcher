@@ -18,6 +18,14 @@ play on your own PC or host a realm for your friends.
    **Host** tab sets up a realm for your friends, and the **Servers** tab lists
    realms you can join.
 
+**Already using v0.3.19 or earlier?** Those versions cannot update themselves. Download
+v0.3.20 or newer from the link above once. Close the old launcher after playing and replace
+only `osfr-launcher.exe` in the same folder; keep your server, client and settings.
+Starting with v0.3.20, the launcher offers newer versions when idle. **Update now**
+verifies the signed download, replaces the launcher and restarts it. **Later** keeps this
+version for the rest of the session. If the install folder is read-only, use the release
+page to update manually.
+
 ### Here's where we're at
 
 It's an early preview. Hundreds of quests, the combat jobs, battles, dungeons and
@@ -147,10 +155,12 @@ The game's own network traffic is not encrypted (the original client's protocol)
 
 ### No client yet?
 
-**Settings → Download the game** fetches the community's client files and every game file it has (about 4.5 GB) from the
-community host's `clientmanifest.xml` into `client/` beside the launcher, the same source the community launcher
-uses. That manifest leaves out most game assets, so the launcher then installs the rest from the community host
-into new `Assets_NNN.pack` files, and the game has them from its first start instead of streaming them in play.
+**Settings → Download the game** fetches the community's client files and every game file it has (about 4.5 GB)
+into `client/` in `%LOCALAPPDATA%\FreeRealmsExpanded`. Since v0.3.20 both come from the project's Google Cloud
+bucket, a copy of the community download (`clientmanifest.xml`, the source the community launcher uses) and of the
+community asset host, which went offline in December 2026. The client files fall back to the community host when
+the bucket cannot supply one. That manifest leaves out most game assets, so the launcher then installs the rest into
+new `Assets_NNN.pack` files, and the game has them from its first start instead of streaming them in play.
 Files the host does not have are skipped; the game could not get those either.
 It checks every file against the manifest's XXH64 hash, resumes an interrupted download, and points the client
 folder setting there when done. Our releases never carry client files. If PLAY reports that DirectX is missing
@@ -194,8 +204,20 @@ lists and nothing else. A release carries one manifest asset, `server-manifest.j
 - **Your data is yours.** `server/state/` is never read or written by an update. Files under `keys/` and any
   `*.key` or `*.pem` file are installed only when missing and never overwritten. Files you add yourself are
   left alone; files an older release shipped and a newer one dropped are removed.
-- **Trust.** The manifest comes from the release itself, so trust rests on TLS to GitHub and on who can publish
-  releases in the repository. There is no signature on the manifest yet.
+- **Trust.** Both server and launcher manifests require a raw Ed25519 signature made by the
+  release key pinned in the launcher. A GitHub login alone cannot authorize executable bytes.
+
+### Publishing a launcher update
+
+On the release machine, set `LLVM_MINGW_ROOT` as for a normal build. Run
+`.\build.ps1 -Action package -Signer <path-to-maintainer-sign_manifest.py>`.
+Packaging builds the locked release target, takes the tag from `Cargo.toml`, and invokes the
+same offline signer used for server releases. It does not upload or change an existing release.
+Keep the signer and its private seed outside the repository and the upload directory.
+
+Publish `osfr-launcher.exe`, `launcher-manifest.json`, and `launcher-manifest.json.sig` together
+in a draft GitHub launcher release with the exact printed tag. Add player-facing release notes,
+then publish it as the latest stable release. Never edit the manifest after signing.
 
 ## Building
 
@@ -433,8 +455,9 @@ community renditions of original content. A public release still waits until
 the licence is clear.
 
 **Local play (2026-10-28).** The launcher does not ship these files either: before it starts the
-local realm it downloads any of the 22 the player's client copy lacks straight from that same
-public community host (`CREATOR_OVERLAY` in `src/local.rs`) and writes each only after its SHA-256
+local realm it downloads any of the 22 the player's client copy lacks from the project bucket's copy of
+the client download, or else from that same public community host (`CREATOR_OVERLAY` in `src/local.rs`),
+and writes each only after its SHA-256
 matches the pin, exactly as a community-launcher install would.
 
 **Client paths** (FreeRealms.exe). StartingSets: `./Resources/CharacterCreate/`

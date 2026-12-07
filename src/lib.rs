@@ -54,10 +54,13 @@ use std::{
 
 pub type Result<T> = std::result::Result<T, String>;
 const LOCALE: [&str; 2] = ["en_us_data.dat", "en_us_data.dir"];
-/// The community asset server (Sanctuary's client setup uses it too). The community client streams
-/// the world (AssetsW_*.pack, geometry and zone music) from it on first launch, about 2.2 GB, and
-/// checks each asset against the catalog's CRCs. (R) Plain HTTP, as the original game's asset server.
-pub const COMMUNITY_ASSETS_URL: &str = "http://osfr.editz.dev/assets";
+/// The asset server a client without its own manifest streams from: the world (AssetsW_*.pack,
+/// geometry and zone music) on first launch, about 2.2 GB, each asset checked against the
+/// catalog's CRCs. (R) Plain HTTP, as the original game's asset server. The community server
+/// (`osfr.editz.dev`) stopped resolving 2026-12-04; this is the owner's bucket copy of it
+/// (`full_assets::ASSETS`), which also answers the client's `?<crc>` requests over HTTP.
+pub const COMMUNITY_ASSETS_URL: &str =
+    "http://storage.googleapis.com/freerealmsexpanded-assets/assets/v1";
 /// L070: Microsoft's DirectX End-User Runtime, which installs the legacy D3DX9 DLLs the client loads.
 /// The launcher links to it and never ships the DLL.
 pub const DIRECTX_RUNTIME_URL: &str = "https://www.microsoft.com/en-us/download/details.aspx?id=35";
