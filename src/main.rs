@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod admin;
+mod admin_api;
 mod controller;
 mod diagnostics;
 mod download;
@@ -40,7 +42,6 @@ const AUTH_BROKER_PORT: u16 = 20043;
 fn load_banner(ctx: &egui::Context) -> Result<egui::TextureHandle, String> {
     // (R) Fit bundled art to the current limit, including before the first frame.
     let limit = ctx.input(|input| input.max_texture_side) as u32;
-    // Redesign 2026-10-30: the wordmark alone heads the window; the cast lives beside PLAY.
     let image = image::load_from_memory(include_bytes!("../assets/ui/logo.png"))
         .map_err(|_| "The bundled banner could not be decoded.".to_owned())?
         .thumbnail(limit, limit)
@@ -642,6 +643,10 @@ pub(crate) struct Launcher {
     client_job: Option<ClientJob>,
     download_pending: bool,
     download_preview: bool,
+    admin_page: bool,
+    staff: admin::Panel,
+    parade: Option<f64>,
+    sparkle: Option<(egui::Pos2, f64)>,
     advanced_open: bool,
     trail: download::Trail,
 }
@@ -745,6 +750,10 @@ impl Launcher {
             client_job: None,
             download_pending: false,
             download_preview: false,
+            admin_page: false,
+            staff: admin::Panel::default(),
+            parade: None,
+            sparkle: None,
             advanced_open: false,
             trail: download::Trail::default(),
         })
@@ -1462,7 +1471,7 @@ impl Launcher {
         for action in actions {
             match action {
                 Navigation::Previous | Navigation::Next | Navigation::Left | Navigation::Right => {
-                    if modal {
+                    if modal || self.admin_page {
                         let direction = if matches!(action, Navigation::Next | Navigation::Right) {
                             egui::FocusDirection::Next
                         } else {
@@ -1483,10 +1492,12 @@ impl Launcher {
                     return;
                 }
                 Navigation::Back => {
+                    self.admin_page = false;
                     self.settings_page = false;
                     self.focus_target(ctx, FocusTarget::RealmsTab);
                 }
                 Navigation::Settings => {
+                    self.admin_page = false;
                     self.settings_page = !self.settings_page;
                     self.focus_target(
                         ctx,
@@ -1514,6 +1525,7 @@ impl Launcher {
             }
         }
         if !modal && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.admin_page = false;
             self.settings_page = false;
         }
     }
@@ -1895,11 +1907,6 @@ impl Launcher {
 impl eframe::App for Launcher {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         let elapsed = self.started.elapsed();
-        let t = self
-            .test_vine_growth
-            .unwrap_or_else(|| (elapsed.as_secs_f32() / 1.5).clamp(0.0, 1.0));
-        let growth = 1.0 - (1.0 - t).powi(3);
-        self.art.repaint_vines(growth);
         let growing = self.test_vine_growth.is_none() && elapsed < Duration::from_millis(1500);
         let capture_waiting = self.screenshot.is_some() && !self.screenshot_requested;
         if self.controller_on
@@ -2029,6 +2036,7 @@ impl eframe::App for Launcher {
                 Ok(Some(_)) => {
                     self.stop_announcer();
                     self.child = None;
+                    self.staff = admin::Panel::default();
                     self.local = None;
                     self.message = "The client has closed.".into();
                 }
@@ -2038,7 +2046,7 @@ impl eframe::App for Launcher {
             }
         }
         self.focus_targets.clear();
-        if self.child.is_none() && !self.settings_page && !self.servers_page && !self.host_page {
+        if self.child.is_none() && !self.admin_page && !self.settings_page && !self.servers_page && !self.host_page {
             self.art.advance_flight(ctx);
         }
         self.art.draw_backdrop(
@@ -2128,6 +2136,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut screenshot = None;
     let mut settings_page = false;
     let mut host_page = false;
+    let mut admin_page = false;
     let mut client = None;
     let mut focus_play = false;
     let mut test_vine_growth = None;
@@ -2149,6 +2158,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         } else if arg == "--settings-page" {
             settings_page = true;
+        } else if arg == "--admin-page" {
+            admin_page = true;
         } else if arg == "--host-page" {
             host_page = true;
         } else if arg == "--client" {
@@ -2197,7 +2208,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             window_size = [settings.width as f32, settings.height as f32];
         } else {
             return Err(
-                "Usage: osfr-launcher [--settings-page | --host-page] [--client FOLDER] [--window-size WIDTHxHEIGHT] [--screenshot existing-folder/output.png]"
+                "Usage: osfr-launcher [--settings-page | --host-page | --admin-page] [--client FOLDER] [--window-size WIDTHxHEIGHT] [--screenshot existing-folder/output.png]"
                     .into(),
             );
         }
@@ -2259,6 +2270,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             launcher.patch_preview = patch_preview;
             launcher.download_preview = download_preview;
             launcher.host_page = host_page;
+            launcher.admin_page = admin_page;
             launcher.notes_preview = notes_preview;
             if servers_preview {
                 launcher.servers_page = true;

@@ -1,6 +1,6 @@
 //! The launcher window as the approved redesign mockup (2026-10-30, v0.3.1): a navy top bar with the
 //! small logo and plank tabs; Play = news and a play dock over full-window scenery;
-//! Host = mode cards and fields beside a setup check; Settings in the same purple panel.
+//! Host = mode cards and fields beside a setup check; Settings in the same woodland panel.
 use super::*;
 use theme::Piece;
 
@@ -10,7 +10,7 @@ const CHIP_H: f32 = 40.0;
 const PLAY_H: f32 = 78.0;
 const NEWS_H: f32 = 32.0;
 const GAP: f32 = 10.0;
-/// Inside a purple panel: its rim ends 26 points in (52 px on panel.png at the 0.5 art scale), plus air.
+/// Keep the original content inset inside the brass corner caps.
 const PANEL_PAD: f32 = 36.0;
 /// The play dock: realm chip, PLAY and the latest-news pill.
 const DOCK_H: f32 = CHIP_H + GAP + PLAY_H + GAP + NEWS_H;
@@ -50,6 +50,17 @@ impl Launcher {
                     if guide.clicked() {
                         self.welcome_open = true;
                     }
+                    let staff = theme::button(
+                        ui, &self.art, if self.admin_page { "Back to Play" } else { "Admin" },
+                        Vec2::new(140.0, 44.0), true, theme::ButtonSkin::Standard,
+                    );
+                    if staff.clicked() {
+                        self.admin_page = !self.admin_page;
+                        self.settings_page = false;
+                        self.servers_page = false;
+                        self.host_page = false;
+                        self.realm_popup = false;
+                    }
                     // The intro line is what the guide explains; real news (errors, progress) still shows.
                     if self.message != INTRO {
                         ui.label(RichText::new(&self.message).color(Color32::WHITE));
@@ -71,13 +82,18 @@ impl Launcher {
             }))
             .show(ctx, |ui| {
                 if modal { ui.disable(); }
-                if self.settings_page {
+                if self.admin_page || self.settings_page {
                     let rect = ui.available_rect_before_wrap();
                     ui.painter().add(theme::panel_shape(&self.art, rect));
                     ui.scope_builder(
                         egui::UiBuilder::new().max_rect(rect.shrink(PANEL_PAD)),
                         |ui| {
-                            egui::ScrollArea::vertical().show(ui, |ui| self.settings_ui(ui));
+                            if self.admin_page {
+                                let addr = self.local.as_ref().and_then(|realm| realm.admin_addr);
+                                self.staff.show(ui, addr);
+                            } else {
+                                egui::ScrollArea::vertical().show(ui, |ui| self.settings_ui(ui));
+                            }
                         },
                     );
                 } else if self.servers_page {
@@ -101,8 +117,8 @@ impl Launcher {
         let (rect, _) =
             ui.allocate_exact_size(Vec2::new(ui.available_width(), 96.0), egui::Sense::hover());
         self.art.piece(ui.painter(), Piece::TopBar, rect);
-        // top_bar.png's channel runs from below its upper rail (47 px down) to above its lip (18 px up):
-        // 23.5 and 9 points at the 0.5 art scale. Logo and tabs centre in it.
+        let t = self.test_vine_growth.unwrap_or_else(|| (self.started.elapsed().as_secs_f32() / 1.5).min(1.0));
+        self.art.canopy(ui.painter(), rect, 1.0 - (1.0 - t).powi(3));
         let inner = egui::Rect::from_min_max(
             rect.min + Vec2::new(26.0, 23.5),
             rect.max - Vec2::new(26.0, 9.0),
@@ -113,14 +129,23 @@ impl Launcher {
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
             |ui| {
                 let [w, h] = self.banner.size();
-                let (logo, _) = ui.allocate_exact_size(
+                let (logo, stamp) = ui.allocate_exact_size(
                     Vec2::new(52.0 * w as f32 / h as f32, 52.0),
-                    egui::Sense::hover(),
+                    egui::Sense::click(),
                 );
+                if stamp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    self.admin_page = false;
+                    self.settings_page = false;
+                    self.servers_page = false;
+                    self.host_page = false;
+                    self.parade = Some(ui.input(|i| i.time));
+                }
                 ui.painter()
                     .image(self.banner.id(), logo, theme::unit_uv(), Color32::WHITE);
                 ui.add_space(14.0);
-                let current = if self.settings_page {
+                let current = if self.admin_page {
+                    4
+                } else if self.settings_page {
                     2
                 } else if self.servers_page {
                     3
@@ -147,6 +172,7 @@ impl Launcher {
                         _ => {}
                     }
                     if tab.clicked() {
+                        self.admin_page = false;
                         self.settings_page = page == 2;
                         self.host_page = page == 1;
                         self.servers_page = page == 3;
@@ -345,8 +371,8 @@ impl Launcher {
                 egui::pos2(card.left() + 36.0, card.center().y),
                 Vec2::splat(46.0),
             );
-            self.art.icon(ui.painter(), 2, ring.shrink(9.0));
             self.art.piece(ui.painter(), Piece::ThumbRing, ring);
+            self.art.icon(ui.painter(), 2, ring.shrink(9.0));
             let text = egui::pos2(card.left() + 68.0, card.top() + 14.0);
             let clip = ui.painter().with_clip_rect(card.shrink(10.0));
             let title = short_title(&item.title);
@@ -1007,6 +1033,45 @@ impl Launcher {
     fn play_controls(&mut self, ui: &mut egui::Ui, scene: egui::Rect) {
         let dock_w = (scene.width() * 0.77).clamp(320.0, 440.0).min(scene.width());
         let bottom = scene.bottom() - 26.0;
+        // Only the empty sky above the dock accepts magic. No input reaches through a chooser.
+        if !self.realm_popup && self.client_job.is_none() && !self.download_preview {
+            let sky = egui::Rect::from_min_max(scene.min, egui::pos2(scene.right(), bottom - DOCK_H));
+            let time = ui.input(|i| i.time);
+            let tap = ui.interact(sky, ui.id().with("fireflies"), egui::Sense::click());
+            if tap.clicked() {
+                self.sparkle = tap.interact_pointer_pos().map(|p| (p, time));
+            }
+            if let Some((point, start)) = self.sparkle {
+                let t = (time - start) as f32;
+                if t < 1.0 {
+                    let p = ui.painter().with_clip_rect(sky);
+                    for i in 0..15 {
+                        let angle = i as f32 * 2.4;
+                        let at = point + Vec2::angled(angle) * (t.sqrt() * (25 + 5 * i) as f32) - Vec2::Y * (24.0 * t);
+                        let color = if i % 2 == 0 { Color32::from_rgb(255, 233, 105) } else { Color32::from_rgb(148, 248, 247) };
+                        let r = (1.0 - t) * (5.0 + (angle + t * 18.0).sin() * 2.0);
+                        p.circle_filled(at, r * 1.8, color.gamma_multiply(0.17));
+                        for v in [Vec2::X * r, Vec2::Y * r] {
+                            p.line_segment([at - v, at + v], egui::Stroke::new(1.8_f32, color));
+                        }
+                    }
+                    ui.ctx().request_repaint_after(Duration::from_millis(33));
+                } else {
+                    self.sparkle = None;
+                }
+            }
+            if let Some(start) = self.parade {
+                if time - start < 9.0 && sky.height() >= 108.0 {
+                    let rail = egui::Rect::from_min_size(sky.left_bottom() - Vec2::Y * 6.0, Vec2::new(sky.width(), 1.0));
+                    for who in [1, 0] {
+                        self.trail.run(ui, rail, who, time);
+                    }
+                    ui.ctx().request_repaint_after(Duration::from_millis(33));
+                } else {
+                    self.parade = None;
+                }
+            }
+        }
         let dock = egui::Rect::from_min_max(
             egui::pos2(scene.center().x - dock_w / 2.0, bottom - DOCK_H),
             egui::pos2(scene.center().x + dock_w / 2.0, bottom),
@@ -1923,6 +1988,40 @@ mod update_popup_tests {
         assert!(caption(&frame(&ctx, &mut app, vec![]), "PLAY NOW!").is_some());
         assert_eq!(Path::new(&app.client), folder);
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn compact_play_logo_and_sky_run_the_surprises_without_activating_the_dock() {
+        let ctx = egui::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = Launcher::new(&cc, Some("preview.png".into()), false, Rc::new(Cell::new(false)), false, Some(1.0)).unwrap();
+        frame(&ctx, &mut app, vec![]);
+        let chase = click(&ctx, &mut app, egui::pos2(105.0, 61.0));
+        // Both sprites are visible, not merely scheduled for a larger window.
+        let sprites = chase.shapes.iter().filter(|shape| {
+            matches!(&shape.shape, egui::Shape::Mesh(m) if (m.calc_bounds().size() - Vec2::splat(64.0)).length() < 0.01)
+        });
+        assert_eq!(sprites.count(), 2);
+        let magic = click(&ctx, &mut app, egui::pos2(310.0, 152.0));
+        assert!(magic.shapes.iter().any(|shape| matches!(
+            &shape.shape, egui::Shape::Circle(c) if c.center == egui::pos2(310.0, 152.0)
+        )));
+        assert!(caption(&magic, "DOWNLOAD CLIENT").is_some());
+        assert!(app.client_job.is_none());
+    }
+
+    #[test]
+    fn admin_is_discoverable_before_install_and_never_opens_a_remote_realm() {
+        let ctx = egui::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = Launcher::new(&cc, Some("preview.png".into()), false, Rc::new(Cell::new(false)), false, Some(1.0)).unwrap();
+        let view = frame(&ctx, &mut app, vec![]);
+        click(&ctx, &mut app, caption(&view, "Admin").unwrap().center());
+        let staff = frame(&ctx, &mut app, vec![]);
+        assert!(caption(&staff, "Start your local realm").is_some());
+        assert!(caption(&staff, "Connect").is_none());
+        click(&ctx, &mut app, caption(&staff, "Back to Play").unwrap().center());
+        assert!(caption(&frame(&ctx, &mut app, vec![]), "DOWNLOAD CLIENT").is_some());
     }
 
     #[test]

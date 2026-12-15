@@ -52,11 +52,16 @@ starts its local `FreeRealms.exe`. Choose that copy and an optional locale pair
 in Settings. A realm's pinned patch manifest can install or repair files in that
 copy. It never executes a batch file or runs Python.
 
-The current W98 skin follows design direction A: deep-blue glass panels,
-raised bumpy frames, glossy green controls, attached tabs and a full-window
-backdrop (see `assets/ui/README.md` for optional motion builds). Four orange vines grow from the banner wordmark on launch. Art sources,
-hashes and slice boxes are listed in `assets/ui/README.md`; review captures and
-the readability audit are in `lab/reports/rust-launcher-w98/`.
+The woodland controls and lettering are drawn in `assets/ui/woodland.svg`. The bundled still
+and optional private flyovers use the same full-window layout. Click the logo on Play to let
+the runners out, or click the sky for fireflies.
+
+**Admin** beside **Get started** opens staff tools inside the launcher. Start a local realm,
+leave the game open and click **Connect**. Select a character in **Players** to moderate them
+or use **Grant items**. Review the name and amount before confirming. **Announce** addresses
+everyone online; **History** shows recorded staff actions. The gateway checks your role.
+**Spawn** needs a gateway with scenery support: place one temporary, non-interactive event
+actor at your character’s feet in the open world. Clear it or let it disappear after two minutes.
 
 To join a friend's realm, open **Settings → Advanced settings → Join a realm** and enter the game
 address. Paste the 64-digit server identity the host sends, or press **Ask the

@@ -9,7 +9,7 @@ pub(super) struct Trail {
 }
 
 impl Trail {
-    fn run(&mut self, ui: &mut egui::Ui, track: egui::Rect, who: usize, time: f64) {
+    pub(super) fn run(&mut self, ui: &mut egui::Ui, track: egui::Rect, who: usize, time: f64) {
         let sheet = self.sheet.get_or_insert_with(|| {
             let png = include_bytes!("../assets/ui/trail_runners.png");
             let rgba = image::load_from_memory(png)

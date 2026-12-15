@@ -1,0 +1,412 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1900" height="2964">
+<defs>
+<linearGradient id="brass" x2="0" y2="1"><stop offset="0.000" stop-color="#ffef99"/><stop offset="0.250" stop-color="#f8ba48"/><stop offset="0.500" stop-color="#af5b21"/><stop offset="0.750" stop-color="#e09031"/><stop offset="1.000" stop-color="#ffe691"/></linearGradient>
+<linearGradient id="seed" x2="0" y2="1"><stop offset="0.000" stop-color="#fdff90"/><stop offset="0.200" stop-color="#d8f442"/><stop offset="0.400" stop-color="#92d222"/><stop offset="0.600" stop-color="#65b512"/><stop offset="0.800" stop-color="#428c0b"/><stop offset="1.000" stop-color="#276807"/></linearGradient>
+<linearGradient id="sun" x2="0" y2="1"><stop offset="0.000" stop-color="#ffffc3"/><stop offset="0.250" stop-color="#edff6a"/><stop offset="0.500" stop-color="#bdee25"/><stop offset="0.750" stop-color="#82cd12"/><stop offset="1.000" stop-color="#599d09"/></linearGradient>
+<linearGradient id="moss" x2="0" y2="1"><stop offset="0.000" stop-color="#b6d93b"/><stop offset="0.333" stop-color="#79b719"/><stop offset="0.667" stop-color="#477f07"/><stop offset="1.000" stop-color="#316009"/></linearGradient>
+<linearGradient id="leaf" x2="0" y2="1"><stop offset="0.000" stop-color="#eaff56"/><stop offset="0.333" stop-color="#bbdc27"/><stop offset="0.667" stop-color="#5fa91e"/><stop offset="1.000" stop-color="#308038"/></linearGradient>
+<linearGradient id="sea" x2="0" y2="1"><stop offset="0.000" stop-color="#95f8ed"/><stop offset="0.333" stop-color="#33d7df"/><stop offset="0.667" stop-color="#1681a1"/><stop offset="1.000" stop-color="#0a4569"/></linearGradient>
+<linearGradient id="night" x2="0" y2="1"><stop offset="0.000" stop-color="#376471"/><stop offset="0.333" stop-color="#214557"/><stop offset="0.667" stop-color="#102a3d"/><stop offset="1.000" stop-color="#132c40"/></linearGradient>
+<linearGradient id="pool" x2="0" y2="1"><stop offset="0.000" stop-color="#194757"/><stop offset="0.500" stop-color="#123947"/><stop offset="1.000" stop-color="#102e40"/></linearGradient>
+<linearGradient id="bark" x2="0" y2="1"><stop offset="0.000" stop-color="#f9c975"/><stop offset="0.250" stop-color="#d58437"/><stop offset="0.500" stop-color="#bb6026"/><stop offset="0.750" stop-color="#91441b"/><stop offset="1.000" stop-color="#632c19"/></linearGradient>
+<linearGradient id="lightwood" x2="0" y2="1"><stop offset="0.000" stop-color="#ffe7a1"/><stop offset="0.250" stop-color="#efb154"/><stop offset="0.500" stop-color="#dc883d"/><stop offset="0.750" stop-color="#a65525"/><stop offset="1.000" stop-color="#77341a"/></linearGradient>
+<linearGradient id="darkwood" x2="0" y2="1"><stop offset="0.000" stop-color="#dfa04a"/><stop offset="0.333" stop-color="#b25822"/><stop offset="0.667" stop-color="#873715"/><stop offset="1.000" stop-color="#652a12"/></linearGradient>
+<linearGradient id="stone" x2="0" y2="1"><stop offset="0.000" stop-color="#bbc7be"/><stop offset="0.333" stop-color="#8d9e9c"/><stop offset="0.667" stop-color="#61747a"/><stop offset="1.000" stop-color="#405661"/></linearGradient>
+<linearGradient id="paper" x2="0" y2="1"><stop offset="0.000" stop-color="#fffbee"/><stop offset="0.500" stop-color="#fff1c6"/><stop offset="1.000" stop-color="#f3ddac"/></linearGradient>
+<linearGradient id="cream" x2="0" y2="1"><stop offset="0.000" stop-color="#f4cea0"/><stop offset="0.500" stop-color="#fff7d8"/><stop offset="1.000" stop-color="#fff9e9"/></linearGradient>
+<linearGradient id="ruby" x2="0" y2="1"><stop offset="0.000" stop-color="#fffabb"/><stop offset="0.333" stop-color="#ff8953"/><stop offset="0.667" stop-color="#d33329"/><stop offset="1.000" stop-color="#7b2022"/></linearGradient>
+<linearGradient id="type" x2="0" y2="1"><stop offset="0.000" stop-color="#fffdda"/><stop offset="0.250" stop-color="#fff481"/><stop offset="0.500" stop-color="#ffbd38"/><stop offset="0.750" stop-color="#ff8517"/><stop offset="1.000" stop-color="#f1641c"/></linearGradient>
+<linearGradient id="ice" x2="0" y2="1"><stop offset="0.000" stop-color="#fcffff"/><stop offset="0.500" stop-color="#b4f7ff"/><stop offset="1.000" stop-color="#56d9ea"/></linearGradient>
+<g id="sprout" stroke-linejoin="round" stroke-linecap="round">
+ <path d="M0 0 Q-3 -42 38 -47 Q62 -49 77 -65 C76 -20 64 16 0 0Z" fill="url(#leaf)" stroke="#123b23" stroke-width="5"/>
+ <path d="M3 -3 Q35 -8 64 -46 Q48 -10 18 -2 M25 -10 L24 -32 L30 -15 M39 -20 L57 -23 L36 -16" fill="#287731"/>
+ <path d="M6 -17 Q12 -41 43 -42" fill="none" stroke="#f8ff9a" stroke-width="4"/>
+</g>
+<g id="bolt"><circle r="10" fill="#663115" stroke="#f5cc71" stroke-width="2"/><circle cy="-1" r="7" fill="url(#brass)"/><circle cx="-2" cy="-4" r="2.6" fill="#fff6c7"/></g>
+<path id="shine" d="M0 -22 Q2 -2 16 0 Q2 2 0 22 Q-2 2 -16 0 Q-2 -2 0 -22" fill="#fffac4"/>
+<g id="bud"><circle r="10" fill="#912840" stroke="#461f26" stroke-width="3"/><circle cx="-2" cy="-3" r="5" fill="#ff7857"/><circle cx="-4" cy="-5" r="2.5" fill="#fff6bb"/></g><g id="aqua" stroke-linejoin="round" stroke-linecap="round">
+ <path d="M0 0 Q-3 -42 38 -47 Q62 -49 77 -65 C76 -20 64 16 0 0Z" fill="url(#sea)" stroke="#123b23" stroke-width="5"/>
+ <path d="M3 -3 Q35 -8 64 -46 Q48 -10 18 -2 M25 -10 L24 -32 L30 -15 M39 -20 L57 -23 L36 -16" fill="#226287"/>
+ <path d="M6 -17 Q12 -41 43 -42" fill="none" stroke="#b6ffff" stroke-width="4"/>
+</g>
+<g id="word"><text x="0" y="0" transform="translate(62.3 166.7) rotate(-6.4) scale(0.9803 1)" text-anchor="middle" font-family="Lilita One" font-size="147">F</text>
+<text x="0" y="0" transform="translate(135.4 158.7) rotate(-5.2) scale(0.9803 1)" text-anchor="middle" font-family="Lilita One" font-size="147">R</text>
+<text x="0" y="0" transform="translate(210.0 152.3) rotate(-3.9) scale(0.9803 1)" text-anchor="middle" font-family="Lilita One" font-size="147">E</text>
+<text x="0" y="0" transform="translate(277.6 148.0) rotate(-2.7) scale(0.9803 1)" text-anchor="middle" font-family="Lilita One" font-size="147">E</text>
+<text x="0" y="0" transform="translate(323.6 146.0) rotate(-1.9) scale(0.9803 1)" text-anchor="middle" font-family="Lilita One" font-size="147"> </text>
+<text x="0" y="0" transform="translate(376.6 144.5) rotate(-1.0) scale(0.9803 1)" text-anchor="middle" font-family="Lilita One" font-size="147">R</text>
+<text x="0" y="0" transform="translate(451.2 144.0) rotate(0.3) scale(0.9803 1)" text-anchor="middle" font-family="Lilita One" font-size="147">E</text>
+<text x="0" y="0" transform="translate(530.9 145.5) rotate(1.7) scale(0.9803 1)" text-anchor="middle" font-family="Lilita One" font-size="147">A</text>
+<text x="0" y="0" transform="translate(606.6 148.8) rotate(3.0) scale(0.9803 1)" text-anchor="middle" font-family="Lilita One" font-size="147">L</text>
+<text x="0" y="0" transform="translate(700.4 155.6) rotate(4.6) scale(0.9803 1)" text-anchor="middle" font-family="Lilita One" font-size="147">M</text>
+<text x="0" y="0" transform="translate(801.7 166.1) rotate(6.3) scale(0.9803 1)" text-anchor="middle" font-family="Lilita One" font-size="147">S</text>
+</g><g id="sub"><text x="0" y="0" transform="translate(224.9 243.7) rotate(-0.5) scale(1.1249 1)" text-anchor="middle" font-family="Lilita One" font-size="74">E</text>
+<text x="0" y="0" transform="translate(282.8 242.9) rotate(-0.3) scale(1.1249 1)" text-anchor="middle" font-family="Lilita One" font-size="74">X</text>
+<text x="0" y="0" transform="translate(343.9 242.3) rotate(-0.2) scale(1.1249 1)" text-anchor="middle" font-family="Lilita One" font-size="74">P</text>
+<text x="0" y="0" transform="translate(403.8 242.0) rotate(-0.1) scale(1.1249 1)" text-anchor="middle" font-family="Lilita One" font-size="74">A</text>
+<text x="0" y="0" transform="translate(467.2 242.0) rotate(0.1) scale(1.1249 1)" text-anchor="middle" font-family="Lilita One" font-size="74">N</text>
+<text x="0" y="0" transform="translate(528.9 242.3) rotate(0.2) scale(1.1249 1)" text-anchor="middle" font-family="Lilita One" font-size="74">D</text>
+<text x="0" y="0" transform="translate(583.9 242.8) rotate(0.3) scale(1.1249 1)" text-anchor="middle" font-family="Lilita One" font-size="74">E</text>
+<text x="0" y="0" transform="translate(638.9 243.6) rotate(0.5) scale(1.1249 1)" text-anchor="middle" font-family="Lilita One" font-size="74">D</text>
+</g><linearGradient id="sky" x2="0" y2="1"><stop offset="0.000" stop-color="#3b87b7"/><stop offset="0.333" stop-color="#79cbd9"/><stop offset="0.667" stop-color="#ffe8ac"/><stop offset="1.000" stop-color="#e7a380"/></linearGradient><linearGradient id="canopy" x2="0" y2="1"><stop offset="0.000" stop-color="#90c94a"/><stop offset="0.500" stop-color="#3c904a"/><stop offset="1.000" stop-color="#175241"/></linearGradient>
+</defs>
+<svg id="button_normal" x="0" y="0" width="343" height="96" viewBox="0 0 343 96">
+<rect x="4" y="5" width="335" height="88" rx="36" fill="#2c1915" stroke="#102434" stroke-width="5"/>
+<rect x="7" y="4" width="329" height="82" rx="34" fill="url(#bark)" stroke="#542812" stroke-width="5"/>
+<rect x="13" y="10" width="317" height="69" rx="28" fill="none" stroke="#ffffff66" stroke-width="3"/>
+<g transform="translate(0 0)" fill="none" stroke-linecap="round">
+<path d="M28 19 Q65 10 141 17 T315 16 M11 48 Q32 41 58 48 T147 50 M259 33 Q288 40 329 29 M47 73 Q77 67 119 73 T310 69" stroke="#692e16" stroke-width="3" opacity=".36"/>
+<path d="M32 16 Q78 10 110 15 M18 41 Q35 36 57 43 M256 30 Q283 35 322 26" stroke="#ffe7a1" stroke-width="3" opacity=".62"/>
+</g>
+<use xlink:href="#bolt" transform="translate(26 45) scale(.78)"/>
+<g transform="translate(343 0) scale(-1 1)">
+<use xlink:href="#bolt" transform="translate(26 45) scale(.78)"/>
+</g>
+</svg>
+<svg id="play_normal" x="363" y="0" width="885" height="180" viewBox="0 0 885 180">
+<use xlink:href="#sprout" transform="translate(66 88) scale(-.82 .96)"/>
+<use xlink:href="#sprout" transform="translate(61 98) rotate(-60) scale(-.51 .55)"/>
+<g transform="translate(885 0) scale(-1 1)">
+<use xlink:href="#sprout" transform="translate(66 88) scale(-.82 .96)"/>
+<use xlink:href="#sprout" transform="translate(61 98) rotate(-60) scale(-.51 .55)"/>
+</g>
+<rect x="43" y="18" width="799" height="153" rx="72" fill="#17271b" stroke="#0b2831" stroke-width="8"/>
+<rect x="48" y="15" width="789" height="146" rx="70" fill="url(#brass)" stroke="#512813" stroke-width="5"/>
+<rect x="57" y="23" width="771" height="128" rx="62" fill="url(#seed)" stroke="#2a561b" stroke-width="6"/>
+<rect x="64" y="29" width="757" height="113" rx="56" fill="none" stroke="#ffffab" stroke-width="3"/>
+<path d="M76 73 Q85 34 133 35 H752 Q801 35 809 73 Q442 56 76 73" fill="white" opacity=".27"/>
+<path d="M85 54 Q94 38 128 37" stroke="#fffec6" stroke-width="7" stroke-linecap="round" fill="none"/>
+<use xlink:href="#shine" transform="translate(99 48) scale(.7)"/>
+<g transform="translate(885 0) scale(-1 1)">
+<path d="M85 54 Q94 38 128 37" stroke="#fffec6" stroke-width="7" stroke-linecap="round" fill="none"/>
+<use xlink:href="#shine" transform="translate(99 48) scale(.7)"/>
+</g>
+</svg>
+<svg id="button_hover" x="1268" y="0" width="343" height="96" viewBox="0 0 343 96">
+<rect x="4" y="5" width="335" height="88" rx="36" fill="#2c1915" stroke="#102434" stroke-width="5"/>
+<rect x="7" y="4" width="329" height="82" rx="34" fill="url(#lightwood)" stroke="#542812" stroke-width="5"/>
+<rect x="13" y="10" width="317" height="69" rx="28" fill="none" stroke="#ffffff66" stroke-width="3"/>
+<g transform="translate(0 0)" fill="none" stroke-linecap="round">
+<path d="M28 19 Q65 10 141 17 T315 16 M11 48 Q32 41 58 48 T147 50 M259 33 Q288 40 329 29 M47 73 Q77 67 119 73 T310 69" stroke="#692e16" stroke-width="3" opacity=".36"/>
+<path d="M32 16 Q78 10 110 15 M18 41 Q35 36 57 43 M256 30 Q283 35 322 26" stroke="#ffe7a1" stroke-width="3" opacity=".62"/>
+</g>
+<use xlink:href="#bolt" transform="translate(26 45) scale(.78)"/>
+<g transform="translate(343 0) scale(-1 1)">
+<use xlink:href="#bolt" transform="translate(26 45) scale(.78)"/>
+</g>
+</svg>
+<svg id="play_hover" x="0" y="200" width="885" height="180" viewBox="0 0 885 180">
+<use xlink:href="#sprout" transform="translate(66 88) scale(-.82 .96)"/>
+<use xlink:href="#sprout" transform="translate(61 98) rotate(-60) scale(-.51 .55)"/>
+<g transform="translate(885 0) scale(-1 1)">
+<use xlink:href="#sprout" transform="translate(66 88) scale(-.82 .96)"/>
+<use xlink:href="#sprout" transform="translate(61 98) rotate(-60) scale(-.51 .55)"/>
+</g>
+<rect x="43" y="18" width="799" height="153" rx="72" fill="#17271b" stroke="#0b2831" stroke-width="8"/>
+<rect x="48" y="15" width="789" height="146" rx="70" fill="url(#brass)" stroke="#512813" stroke-width="5"/>
+<rect x="57" y="23" width="771" height="128" rx="62" fill="url(#sun)" stroke="#2a561b" stroke-width="6"/>
+<rect x="64" y="29" width="757" height="113" rx="56" fill="none" stroke="#ffffab" stroke-width="3"/>
+<path d="M76 73 Q85 34 133 35 H752 Q801 35 809 73 Q442 56 76 73" fill="white" opacity=".27"/>
+<path d="M85 54 Q94 38 128 37" stroke="#fffec6" stroke-width="7" stroke-linecap="round" fill="none"/>
+<use xlink:href="#shine" transform="translate(99 48) scale(.7)"/>
+<g transform="translate(885 0) scale(-1 1)">
+<path d="M85 54 Q94 38 128 37" stroke="#fffec6" stroke-width="7" stroke-linecap="round" fill="none"/>
+<use xlink:href="#shine" transform="translate(99 48) scale(.7)"/>
+</g>
+</svg>
+<svg id="button_pressed" x="905" y="200" width="343" height="96" viewBox="0 0 343 96">
+<rect x="4" y="5" width="335" height="88" rx="36" fill="#2c1915" stroke="#102434" stroke-width="5"/>
+<rect x="7" y="4" width="329" height="82" rx="34" fill="url(#darkwood)" stroke="#542812" stroke-width="5"/>
+<rect x="13" y="10" width="317" height="69" rx="28" fill="none" stroke="#ffffff66" stroke-width="3"/>
+<g transform="translate(0 0)" fill="none" stroke-linecap="round">
+<path d="M28 19 Q65 10 141 17 T315 16 M11 48 Q32 41 58 48 T147 50 M259 33 Q288 40 329 29 M47 73 Q77 67 119 73 T310 69" stroke="#692e16" stroke-width="3" opacity=".36"/>
+<path d="M32 16 Q78 10 110 15 M18 41 Q35 36 57 43 M256 30 Q283 35 322 26" stroke="#ffe7a1" stroke-width="3" opacity=".62"/>
+</g>
+<use xlink:href="#bolt" transform="translate(26 45) scale(.78)"/>
+<g transform="translate(343 0) scale(-1 1)">
+<use xlink:href="#bolt" transform="translate(26 45) scale(.78)"/>
+</g>
+</svg>
+<svg id="play_pressed" x="0" y="400" width="885" height="180" viewBox="0 0 885 180">
+<use xlink:href="#sprout" transform="translate(66 88) scale(-.82 .96)"/>
+<use xlink:href="#sprout" transform="translate(61 98) rotate(-60) scale(-.51 .55)"/>
+<g transform="translate(885 0) scale(-1 1)">
+<use xlink:href="#sprout" transform="translate(66 88) scale(-.82 .96)"/>
+<use xlink:href="#sprout" transform="translate(61 98) rotate(-60) scale(-.51 .55)"/>
+</g>
+<rect x="43" y="18" width="799" height="153" rx="72" fill="#17271b" stroke="#0b2831" stroke-width="8"/>
+<rect x="48" y="15" width="789" height="146" rx="70" fill="url(#brass)" stroke="#512813" stroke-width="5"/>
+<rect x="57" y="23" width="771" height="128" rx="62" fill="url(#moss)" stroke="#2a561b" stroke-width="6"/>
+<rect x="64" y="29" width="757" height="113" rx="56" fill="none" stroke="#ffffab" stroke-width="3"/>
+<path d="M76 73 Q85 34 133 35 H752 Q801 35 809 73 Q442 56 76 73" fill="white" opacity=".27"/>
+<path d="M85 54 Q94 38 128 37" stroke="#fffec6" stroke-width="7" stroke-linecap="round" fill="none"/>
+<use xlink:href="#shine" transform="translate(99 48) scale(.7)"/>
+<g transform="translate(885 0) scale(-1 1)">
+<path d="M85 54 Q94 38 128 37" stroke="#fffec6" stroke-width="7" stroke-linecap="round" fill="none"/>
+<use xlink:href="#shine" transform="translate(99 48) scale(.7)"/>
+</g>
+</svg>
+<svg id="button_disabled" x="905" y="400" width="343" height="96" viewBox="0 0 343 96">
+<rect x="4" y="5" width="335" height="88" rx="36" fill="#2c1915" stroke="#102434" stroke-width="5"/>
+<rect x="7" y="4" width="329" height="82" rx="34" fill="url(#stone)" stroke="#542812" stroke-width="5"/>
+<rect x="13" y="10" width="317" height="69" rx="28" fill="none" stroke="#ffffff66" stroke-width="3"/>
+<use xlink:href="#bolt" transform="translate(26 45) scale(.78)"/>
+<g transform="translate(343 0) scale(-1 1)">
+<use xlink:href="#bolt" transform="translate(26 45) scale(.78)"/>
+</g>
+</svg>
+<svg id="play_disabled" x="0" y="600" width="885" height="180" viewBox="0 0 885 180">
+<rect x="43" y="18" width="799" height="153" rx="72" fill="#17271b" stroke="#0b2831" stroke-width="8"/>
+<rect x="48" y="15" width="789" height="146" rx="70" fill="url(#brass)" stroke="#512813" stroke-width="5"/>
+<rect x="57" y="23" width="771" height="128" rx="62" fill="url(#stone)" stroke="#2a561b" stroke-width="6"/>
+<rect x="64" y="29" width="757" height="113" rx="56" fill="none" stroke="#ffffab" stroke-width="3"/>
+<path d="M76 73 Q85 34 133 35 H752 Q801 35 809 73 Q442 56 76 73" fill="white" opacity=".27"/>
+<path d="M85 54 Q94 38 128 37" stroke="#fffec6" stroke-width="7" stroke-linecap="round" fill="none"/>
+<use xlink:href="#shine" transform="translate(99 48) scale(.7)"/>
+<g transform="translate(885 0) scale(-1 1)">
+<path d="M85 54 Q94 38 128 37" stroke="#fffec6" stroke-width="7" stroke-linecap="round" fill="none"/>
+<use xlink:href="#shine" transform="translate(99 48) scale(.7)"/>
+</g>
+</svg>
+<svg id="tab_selected" x="905" y="600" width="329" height="112" viewBox="0 0 329 112">
+<rect x="4" y="25" width="321" height="84" rx="36" fill="#2c1915" stroke="#102434" stroke-width="5"/>
+<rect x="7" y="24" width="315" height="78" rx="34" fill="url(#seed)" stroke="#163e1c" stroke-width="5"/>
+<rect x="13" y="30" width="303" height="65" rx="28" fill="none" stroke="#ffffff66" stroke-width="3"/>
+<use xlink:href="#bolt" transform="translate(26 65) scale(.78)"/>
+<g transform="translate(329 0) scale(-1 1)">
+<use xlink:href="#bolt" transform="translate(26 65) scale(.78)"/>
+</g>
+<use xlink:href="#sprout" transform="translate(272 29) rotate(20) scale(.51)"/>
+<use xlink:href="#sprout" transform="translate(274 30) rotate(-45) scale(.31)"/>
+</svg>
+<svg id="tab_unselected" x="1254" y="600" width="419" height="96" viewBox="0 0 419 96">
+<rect x="4" y="5" width="411" height="88" rx="36" fill="#2c1915" stroke="#102434" stroke-width="5"/>
+<rect x="7" y="4" width="405" height="82" rx="34" fill="url(#bark)" stroke="#542812" stroke-width="5"/>
+<rect x="13" y="10" width="393" height="69" rx="28" fill="none" stroke="#ffffff66" stroke-width="3"/>
+<g transform="translate(0 0)" fill="none" stroke-linecap="round">
+<path d="M28 19 Q65 10 141 17 T391 16 M11 48 Q32 41 58 48 T147 50 M335 33 Q364 40 405 29 M47 73 Q77 67 119 73 T386 69" stroke="#692e16" stroke-width="3" opacity=".36"/>
+<path d="M32 16 Q78 10 110 15 M18 41 Q35 36 57 43 M332 30 Q359 35 398 26" stroke="#ffe7a1" stroke-width="3" opacity=".62"/>
+</g>
+<use xlink:href="#bolt" transform="translate(26 45) scale(.78)"/>
+<g transform="translate(419 0) scale(-1 1)">
+<use xlink:href="#bolt" transform="translate(26 45) scale(.78)"/>
+</g>
+</svg>
+<svg id="text_field" x="0" y="800" width="493" height="104" viewBox="0 0 493 104">
+<rect x="4" y="4" width="485" height="96" rx="32" fill="#213848" stroke="#071e2c" stroke-width="5"/>
+<rect x="8" y="7" width="477" height="90" rx="28" fill="url(#cream)" stroke="#a7642b" stroke-width="6"/>
+<rect x="14" y="13" width="465" height="78" rx="22" fill="none" stroke="#fff4c0" stroke-width="3"/>
+</svg>
+<svg id="list_row" x="513" y="800" width="348" height="128" viewBox="0 0 348 128">
+<rect x="4" y="4" width="340" height="120" rx="32" fill="#213848" stroke="#071e2c" stroke-width="5"/>
+<rect x="8" y="7" width="332" height="114" rx="28" fill="url(#paper)" stroke="#a7642b" stroke-width="6"/>
+<rect x="14" y="13" width="320" height="102" rx="22" fill="none" stroke="#fff4c0" stroke-width="3"/>
+</svg>
+<svg id="mode_card" x="881" y="800" width="393" height="160" viewBox="0 0 393 160">
+<rect x="4" y="4" width="385" height="152" rx="32" fill="#213848" stroke="#071e2c" stroke-width="5"/>
+<rect x="8" y="7" width="377" height="146" rx="28" fill="url(#paper)" stroke="#a7642b" stroke-width="6"/>
+<rect x="14" y="13" width="365" height="134" rx="22" fill="none" stroke="#fff4c0" stroke-width="3"/>
+</svg>
+<svg id="mode_card_on" x="1294" y="800" width="388" height="168" viewBox="0 0 388 168">
+<rect x="4" y="4" width="380" height="160" rx="32" fill="#213848" stroke="#071e2c" stroke-width="5"/>
+<rect x="8" y="7" width="372" height="154" rx="28" fill="url(#paper)" stroke="#ffca57" stroke-width="6"/>
+<rect x="14" y="13" width="360" height="142" rx="22" fill="none" stroke="#fff4c0" stroke-width="3"/>
+<use xlink:href="#sprout" transform="translate(7 46) scale(.42)"/>
+<g transform="translate(388 0) scale(-1 1)">
+<use xlink:href="#sprout" transform="translate(7 46) scale(.42)"/>
+</g>
+</svg>
+<svg id="teal_button" x="0" y="988" width="374" height="96" viewBox="0 0 374 96">
+<rect x="4" y="4" width="366" height="88" rx="32" fill="#213848" stroke="#071e2c" stroke-width="5"/>
+<rect x="8" y="7" width="358" height="82" rx="28" fill="url(#sea)" stroke="#a7642b" stroke-width="6"/>
+<rect x="14" y="13" width="346" height="70" rx="22" fill="none" stroke="#fff4c0" stroke-width="3"/>
+</svg>
+<svg id="pip_online" x="394" y="988" width="68" height="64" viewBox="0 0 68 64">
+<circle cx="34.0" cy="32.0" r="28.0" stroke="#112732" stroke-width="6" fill="url(#brass)"/>
+<circle cx="34.0" cy="32.0" r="21.0" stroke="#553219" stroke-width="3" fill="url(#seed)"/>
+<ellipse cx="29.0" cy="22.0" rx="8" ry="4" fill="#ffffcd" opacity=".8"/>
+</svg>
+<svg id="pip_pending" x="482" y="988" width="64" height="64" viewBox="0 0 64 64">
+<circle cx="32.0" cy="32.0" r="28.0" stroke="#112732" stroke-width="6" fill="url(#brass)"/>
+<circle cx="32.0" cy="32.0" r="21.0" stroke="#553219" stroke-width="3" fill="url(#brass)"/>
+<ellipse cx="27.0" cy="22.0" rx="8" ry="4" fill="#ffffcd" opacity=".8"/>
+</svg>
+<svg id="pip_error" x="566" y="988" width="65" height="64" viewBox="0 0 65 64">
+<circle cx="32.5" cy="32.0" r="28.0" stroke="#112732" stroke-width="6" fill="url(#brass)"/>
+<circle cx="32.5" cy="32.0" r="21.0" stroke="#553219" stroke-width="3" fill="url(#ruby)"/>
+<ellipse cx="27.5" cy="22.0" rx="8" ry="4" fill="#ffffcd" opacity=".8"/>
+</svg>
+<svg id="pip_disabled" x="651" y="988" width="64" height="64" viewBox="0 0 64 64">
+<circle cx="32.0" cy="32.0" r="28.0" stroke="#112732" stroke-width="6" fill="url(#brass)"/>
+<circle cx="32.0" cy="32.0" r="21.0" stroke="#553219" stroke-width="3" fill="url(#stone)"/>
+<ellipse cx="27.0" cy="22.0" rx="8" ry="4" fill="#ffffcd" opacity=".8"/>
+</svg>
+<svg id="thumb_ring" x="735" y="988" width="128" height="128" viewBox="0 0 128 128">
+<circle cx="64.0" cy="64.0" r="60.0" stroke="#112732" stroke-width="6" fill="url(#brass)"/>
+<circle cx="64.0" cy="64.0" r="53.0" stroke="#553219" stroke-width="3" fill="url(#night)"/>
+<ellipse cx="59.0" cy="54.0" rx="8" ry="4" fill="#ffffcd" opacity=".8"/>
+</svg>
+<svg id="icon_leaf_green" x="883" y="988" width="130" height="128" viewBox="0 0 130 128">
+<use xlink:href="#sprout" transform="translate(12 110) scale(1.32 1.46)"/>
+</svg>
+<svg id="icon_leaf_blue" x="1033" y="988" width="127" height="128" viewBox="0 0 127 128">
+<use xlink:href="#aqua" transform="translate(12 110) scale(1.32 1.46)"/>
+</svg>
+<svg id="icon_sprig_blue" x="1180" y="988" width="153" height="128" viewBox="0 0 153 128">
+<use xlink:href="#aqua" transform="translate(20 116) rotate(-25) scale(1.07)"/>
+<use xlink:href="#aqua" transform="translate(20 116) rotate(26) scale(1.25)"/>
+</svg>
+<svg id="panel" x="1353" y="988" width="519" height="472" viewBox="0 0 519 472">
+<rect x="4" y="4" width="511" height="464" rx="43" fill="url(#bark)" stroke="#10212c" stroke-width="7"/>
+<rect x="11" y="11" width="497" height="450" rx="34" fill="none" stroke="#f5c867" stroke-width="4"/>
+<rect x="19" y="19" width="481" height="434" rx="27" fill="url(#pool)" stroke="#482214" stroke-width="6"/>
+<rect x="24" y="24" width="471" height="424" rx="22" fill="none" stroke="#65a8a3" stroke-width="2"/>
+<rect x="31" y="31" width="457" height="410" rx="16" fill="none" stroke="#43787a" stroke-width="1"/>
+<path d="M7 68 V32 Q9 6 31 7 H67 L51 18 Q41 42 18 51 Z" fill="url(#brass)" stroke="#562d16" stroke-width="4"/>
+<use xlink:href="#bolt" transform="translate(25 25) "/>
+<use xlink:href="#sprout" transform="translate(36 39) scale(.43)"/>
+<use xlink:href="#sprout" transform="translate(39 39) rotate(85) scale(.38)"/>
+<g transform="translate(519 0) scale(-1 1)">
+<path d="M7 68 V32 Q9 6 31 7 H67 L51 18 Q41 42 18 51 Z" fill="url(#brass)" stroke="#562d16" stroke-width="4"/>
+<use xlink:href="#bolt" transform="translate(25 25) "/>
+<use xlink:href="#sprout" transform="translate(36 39) scale(.43)"/>
+<use xlink:href="#sprout" transform="translate(39 39) rotate(85) scale(.38)"/>
+</g>
+<g transform="translate(0 472) scale(1 -1)">
+<path d="M7 68 V32 Q9 6 31 7 H67 L51 18 Q41 42 18 51 Z" fill="url(#brass)" stroke="#562d16" stroke-width="4"/>
+<use xlink:href="#bolt" transform="translate(25 25) "/>
+<use xlink:href="#sprout" transform="translate(36 39) scale(.43)"/>
+<use xlink:href="#sprout" transform="translate(39 39) rotate(85) scale(.38)"/>
+<g transform="translate(519 0) scale(-1 1)">
+<path d="M7 68 V32 Q9 6 31 7 H67 L51 18 Q41 42 18 51 Z" fill="url(#brass)" stroke="#562d16" stroke-width="4"/>
+<use xlink:href="#bolt" transform="translate(25 25) "/>
+<use xlink:href="#sprout" transform="translate(36 39) scale(.43)"/>
+<use xlink:href="#sprout" transform="translate(39 39) rotate(85) scale(.38)"/>
+</g>
+</g>
+</svg>
+<svg id="top_bar" x="0" y="1480" width="981" height="120" viewBox="0 0 981 120">
+<rect x="5" y="14" width="971" height="100" rx="37" fill="url(#night)" stroke="#0a212f" stroke-width="8"/>
+<rect x="8" y="13" width="965" height="97" rx="35" fill="none" stroke="#f1bb53" stroke-width="5"/>
+<rect x="14" y="20" width="953" height="85" rx="29" fill="none" stroke="#754222" stroke-width="4"/>
+<rect x="18" y="24" width="945" height="77" rx="27" fill="none" stroke="#67a7a5" stroke-width="2"/>
+<use xlink:href="#bolt" transform="translate(17 66) "/>
+<g transform="translate(981 0) scale(-1 1)">
+<use xlink:href="#bolt" transform="translate(17 66) "/>
+</g>
+</svg>
+<svg id="vine_1" x="1001" y="1480" width="400" height="100" viewBox="0 0 400 100">
+<path d="M12 86 C1 56 21 15 63 39 S123 51 138 35 Q164 13 201 35 T288 33 Q327 15 350 33 C390 66 408 15 380 14 C359 11 360 31 375 29 M86 49 Q107 57 117 80 C119 97 90 101 96 79 Q98 74 104 77 M225 44 Q258 40 247 14" fill="none" stroke="#113322" stroke-linecap="round" stroke-width="13"/>
+<path d="M12 86 C1 56 21 15 63 39 S123 51 138 35 Q164 13 201 35 T288 33 Q327 15 350 33 C390 66 408 15 380 14 C359 11 360 31 375 29 M86 49 Q107 57 117 80 C119 97 90 101 96 79 Q98 74 104 77 M225 44 Q258 40 247 14" fill="none" stroke="#599520" stroke-linecap="round" stroke-width="8"/>
+<path d="M12 86 C1 56 21 15 63 39 S123 51 138 35 Q164 13 201 35 T288 33 Q327 15 350 33 C390 66 408 15 380 14 C359 11 360 31 375 29 M86 49 Q107 57 117 80 C119 97 90 101 96 79 Q98 74 104 77 M225 44 Q258 40 247 14" fill="none" stroke="#cbdf53" stroke-linecap="round" stroke-width="3"/>
+<use xlink:href="#sprout" transform="translate(17 61) rotate(-9) scale(0.78 0.78)"/>
+<use xlink:href="#sprout" transform="translate(24 47) rotate(121) scale(0.52 0.52)"/>
+<use xlink:href="#sprout" transform="translate(60 38) rotate(9) scale(0.57 0.57)"/>
+<use xlink:href="#sprout" transform="translate(93 48) rotate(-73) scale(-0.43 0.43)"/>
+<use xlink:href="#sprout" transform="translate(134 39) rotate(-94) scale(-0.42 0.42)"/>
+<use xlink:href="#sprout" transform="translate(157 28) rotate(21) scale(0.49 0.49)"/>
+<use xlink:href="#sprout" transform="translate(188 29) rotate(79) scale(0.42 0.42)"/>
+<use xlink:href="#sprout" transform="translate(243 43) rotate(4) scale(0.51 0.51)"/>
+<use xlink:href="#sprout" transform="translate(267 40) rotate(69) scale(0.42 0.42)"/>
+<use xlink:href="#sprout" transform="translate(307 29) rotate(16) scale(0.45 0.45)"/>
+<use xlink:href="#sprout" transform="translate(340 28) rotate(94) scale(0.4 0.4)"/>
+<use xlink:href="#bud" transform="translate(57 42) "/>
+<use xlink:href="#bud" transform="translate(71 53) scale(.78)"/>
+<use xlink:href="#bud" transform="translate(256 38) scale(.78)"/>
+</svg>
+<svg id="logo" x="0" y="1620" width="869" height="300" viewBox="0 0 869 300">
+<g stroke-linejoin="round">
+<path d="M138 181 L33 160 68 214 40 259 185 236 H672 L825 256 801 207 835 161 730 177" fill="url(#bark)" stroke="#301a16" stroke-width="17"/>
+<path d="M135 155 Q435 128 734 155 L708 277 Q435 251 157 277Z" fill="url(#night)" stroke="#271c15" stroke-width="19"/>
+<path d="M138 153 Q435 132 734 153 L707 277 Q435 246 159 277Z" fill="none" stroke="url(#brass)" stroke-width="9"/>
+<use xlink:href="#word" stroke="#13252b" stroke-width="41" y="10"/>
+<use xlink:href="#word" stroke="#6d2613" stroke-width="26" y="5"/>
+<use xlink:href="#word" stroke="#f9a32e" stroke-width="6"/>
+<use xlink:href="#word" fill="url(#type)"/>
+<use xlink:href="#sub" fill="#fff4b7"/>
+<use xlink:href="#sprout" transform="translate(158 224) scale(-1.2 1.3)"/>
+<use xlink:href="#sprout" transform="translate(166 223) rotate(-63) scale(-.86 .86)"/>
+<use xlink:href="#bolt" transform="translate(182 225) "/>
+<g transform="translate(869 0) scale(-1 1)">
+<use xlink:href="#sprout" transform="translate(158 224) scale(-1.2 1.3)"/>
+<use xlink:href="#sprout" transform="translate(166 223) rotate(-63) scale(-.86 .86)"/>
+<use xlink:href="#bolt" transform="translate(182 225) "/>
+</g>
+<use xlink:href="#shine" transform="translate(52 64) scale(1.6)"/>
+<use xlink:href="#shine" transform="translate(802 55) "/>
+</g>
+</svg>
+<svg id="backdrop" x="0" y="1940" width="1536" height="1024" viewBox="0 0 1536 1024">
+<rect width="1536" height="1024" fill="url(#sky)"/>
+<circle cx="990" cy="378" r="103" fill="#fffbd0"/>
+<path transform="translate(650 245) scale(0.9)" d="M-240 0 Q-220 -23 -169 -21 Q-117 -105 -52 -50 Q47 -190 133 -41 Q199 -47 210 -15 L284 0Z" fill="#fffde9" opacity=".8"/>
+<path transform="translate(1200 325) scale(1.3)" d="M-240 0 Q-220 -23 -169 -21 Q-117 -105 -52 -50 Q47 -190 133 -41 Q199 -47 210 -15 L284 0Z" fill="#fffde9" opacity=".8"/>
+<path transform="translate(350 358) scale(0.6)" d="M-240 0 Q-220 -23 -169 -21 Q-117 -105 -52 -50 Q47 -190 133 -41 Q199 -47 210 -15 L284 0Z" fill="#fffde9" opacity=".8"/>
+<path transform="translate(859 408) scale(0.34)" d="M-240 0 Q-220 -23 -169 -21 Q-117 -105 -52 -50 Q47 -190 133 -41 Q199 -47 210 -15 L284 0Z" fill="#fffde9" opacity=".8"/>
+<path d="M0 522 L330 298 659 571 808 491 960 604 1260 336 1536 636 V1024 H0" fill="#7fb7b8"/>
+<path d="M0 630 Q252 456 572 625 T1035 645 Q1290 476 1536 554 V1024 H0" fill="#428d8a"/>
+<g transform="translate(753 403)">
+<path d="M-25 0 H25 V240 H-25Z" fill="#fff2cb"/>
+<path d="M5 0 H25 V240 H5Z" fill="#dab58b"/>
+<path d="M-38 0 Q-10 -36 0 -96 Q10 -40 38 0Z" fill="#294c75"/>
+<path d="M-3 -88 V-120 L39 -107 -2 -97 M-11 37 Q-5 12 1 37 V56 H-11Z" fill="#c04d36"/>
+</g>
+<g transform="translate(715 482)">
+<path d="M-25 0 H25 V168 H-25Z" fill="#fff2cb"/>
+<path d="M5 0 H25 V168 H5Z" fill="#dab58b"/>
+<path d="M-38 0 Q-10 -36 0 -96 Q10 -40 38 0Z" fill="#294c75"/>
+<path d="M-3 -88 V-120 L39 -107 -2 -97 M-11 37 Q-5 12 1 37 V56 H-11Z" fill="#c04d36"/>
+</g>
+<g transform="translate(818 472)">
+<path d="M-25 0 H25 V186 H-25Z" fill="#fff2cb"/>
+<path d="M5 0 H25 V186 H5Z" fill="#dab58b"/>
+<path d="M-38 0 Q-10 -36 0 -96 Q10 -40 38 0Z" fill="#294c75"/>
+<path d="M-3 -88 V-120 L39 -107 -2 -97 M-11 37 Q-5 12 1 37 V56 H-11Z" fill="#c04d36"/>
+</g>
+<g transform="translate(861 523)">
+<path d="M-25 0 H25 V142 H-25Z" fill="#fff2cb"/>
+<path d="M5 0 H25 V142 H5Z" fill="#dab58b"/>
+<path d="M-38 0 Q-10 -36 0 -96 Q10 -40 38 0Z" fill="#294c75"/>
+<path d="M-3 -88 V-120 L39 -107 -2 -97 M-11 37 Q-5 12 1 37 V56 H-11Z" fill="#c04d36"/>
+</g>
+<path d="M0 681 Q473 487 882 652 T1536 610 V1024 H0" fill="#76ac49"/>
+<path d="M0 712 Q390 822 760 725 T1536 684 V1024 H0" fill="#457a42"/>
+<path d="M800 633 Q1020 662 821 729 T1281 932 L897 954 Q597 817 777 731 T800 633" fill="#d6cc8e"/>
+<g transform="translate(0 698) scale(1.5)">
+<path d="M-61 15 Q-14 -14 -29 -142 L-127 -247 -18 -177 59 -339 14 -170 147 -218 16 -135 Q-6 -26 60 16Z" fill="#433835"/>
+<circle cx="-97" cy="-269" r="88" fill="url(#canopy)"/>
+<circle cx="82" cy="-289" r="111" fill="url(#canopy)"/>
+<circle cx="-31" cy="-341" r="103" fill="url(#canopy)"/>
+<circle cx="43" cy="-401" r="83" fill="url(#canopy)"/>
+</g>
+<g transform="translate(362 714) scale(0.9)">
+<path d="M-61 15 Q-14 -14 -29 -142 L-127 -247 -18 -177 59 -339 14 -170 147 -218 16 -135 Q-6 -26 60 16Z" fill="#433835"/>
+<circle cx="-97" cy="-269" r="88" fill="url(#canopy)"/>
+<circle cx="82" cy="-289" r="111" fill="url(#canopy)"/>
+<circle cx="-31" cy="-341" r="103" fill="url(#canopy)"/>
+<circle cx="43" cy="-401" r="83" fill="url(#canopy)"/>
+</g>
+<g transform="translate(559 690) scale(0.55)">
+<path d="M-61 15 Q-14 -14 -29 -142 L-127 -247 -18 -177 59 -339 14 -170 147 -218 16 -135 Q-6 -26 60 16Z" fill="#433835"/>
+<circle cx="-97" cy="-269" r="88" fill="url(#canopy)"/>
+<circle cx="82" cy="-289" r="111" fill="url(#canopy)"/>
+<circle cx="-31" cy="-341" r="103" fill="url(#canopy)"/>
+<circle cx="43" cy="-401" r="83" fill="url(#canopy)"/>
+</g>
+<g transform="translate(1488 751) scale(1.4)">
+<path d="M-61 15 Q-14 -14 -29 -142 L-127 -247 -18 -177 59 -339 14 -170 147 -218 16 -135 Q-6 -26 60 16Z" fill="#433835"/>
+<circle cx="-97" cy="-269" r="88" fill="url(#canopy)"/>
+<circle cx="82" cy="-289" r="111" fill="url(#canopy)"/>
+<circle cx="-31" cy="-341" r="103" fill="url(#canopy)"/>
+<circle cx="43" cy="-401" r="83" fill="url(#canopy)"/>
+</g>
+<g transform="translate(1216 680) scale(0.62)">
+<path d="M-61 15 Q-14 -14 -29 -142 L-127 -247 -18 -177 59 -339 14 -170 147 -218 16 -135 Q-6 -26 60 16Z" fill="#433835"/>
+<circle cx="-97" cy="-269" r="88" fill="url(#canopy)"/>
+<circle cx="82" cy="-289" r="111" fill="url(#canopy)"/>
+<circle cx="-31" cy="-341" r="103" fill="url(#canopy)"/>
+<circle cx="43" cy="-401" r="83" fill="url(#canopy)"/>
+</g>
+<path d="M0 698 Q484 924 812 889 T1536 738 V1024 H0" fill="#194937"/>
+</svg>
+</svg>

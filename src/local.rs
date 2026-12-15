@@ -5,7 +5,8 @@
 //! and its enrolled key stay valid across runs.
 
 use std::{
-    fs, io,
+    fs,
+    io::{self, Read},
     net::{IpAddr, SocketAddr, TcpStream, UdpSocket},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -354,6 +355,21 @@ pub fn gateway_args(settings: &LocalSettings, client: &Path, plan: &RunPlan) -> 
     if let Some(terrain) = &settings.terrain {
         args.extend(["--terrain".into(), path(terrain)]);
     }
+    // v0.1.37 shipped the admin API. Unknown and older installs must still boot.
+    // The gateway binds loopback even when the game itself is hosted publicly.
+    if settings
+        .bin_dir
+        .parent()
+        .and_then(Path::parent)
+        .is_some_and(|root| server_release_at_least(root, (0, 1, 37)))
+    {
+        args.extend([
+            "--admin-port".into(),
+            "0".into(),
+            "--security-log".into(),
+            path(&plan.log_dir.join("security.jsonl")),
+        ]);
+    }
     if settings.public.is_some() {
         args.push("--allow-public".into());
     } else if settings.host.is_some() {
@@ -599,6 +615,26 @@ fn free_udp_port() -> io::Result<SocketAddr> {
     UdpSocket::bind("127.0.0.1:0")?.local_addr()
 }
 
+/// The gateway reports its actual ephemeral port before its final `listening` event.
+/// Never substitute the game address, a default port or a listener from an earlier run.
+fn admin_address(startup: &[u8]) -> Option<SocketAddr> {
+    for line in startup.split(|&b| b == b'\n') {
+        let Ok(event) = serde_json::from_slice::<serde_json::Value>(line) else {
+            continue;
+        };
+        match event["event"].as_str() {
+            Some("admin_listening") => {
+                let address: SocketAddr = event["address"].as_str()?.parse().ok()?;
+                return (address.ip() == std::net::Ipv4Addr::LOCALHOST && address.port() != 0)
+                    .then_some(address);
+            }
+            Some("admin_unavailable" | "listening") => return None,
+            _ => (),
+        }
+    }
+    None
+}
+
 /// The running local realm. Dropping it stops both servers.
 pub struct LocalRealm {
     children: Vec<Child>,
@@ -606,6 +642,8 @@ pub struct LocalRealm {
     pub gateway: SocketAddr,
     pub login: SocketAddr,
     pub broker: SocketAddr,
+    /// Only the loopback listener announced by this gateway child.
+    pub admin_addr: Option<SocketAddr>,
     pub log_dir: PathBuf,
     /// The server identity friends compare with what their launcher shows.
     pub identity: [u8; 32],
@@ -655,6 +693,7 @@ impl LocalRealm {
             gateway: reach(plan.gateway),
             login: reach(plan.login),
             broker: reach(plan.broker),
+            admin_addr: None,
             log_dir,
             identity,
         };
@@ -664,7 +703,27 @@ impl LocalRealm {
             &gateway,
             "gateway",
         )?;
-        realm.wait(|| udp_taken(plan.gateway), "gateway")?;
+        if gateway.iter().any(|arg| arg == "--admin-port") {
+            // UDP binds before the world loads. Keep reading this run's log until the
+            // gateway announces readiness; partial last lines are completed on the next poll.
+            let mut log = fs::File::open(realm.log_dir.join("gateway.log"))?.take(256 * 1024);
+            let mut startup = Vec::new();
+            realm.wait(
+                || {
+                    if log.read_to_end(&mut startup).is_err() || log.limit() == 0 {
+                        return udp_taken(plan.gateway);
+                    }
+                    startup.split(|&b| b == b'\n').any(|line| {
+                        serde_json::from_slice::<serde_json::Value>(line)
+                            .is_ok_and(|event| event["event"] == "listening")
+                    })
+                },
+                "gateway",
+            )?;
+            realm.admin_addr = admin_address(&startup);
+        } else {
+            realm.wait(|| udp_taken(plan.gateway), "gateway")?;
+        }
         let login = login_args(settings, client, &plan);
         realm.spawn(&settings.bin_dir.join("osfr-login.exe"), &login, "login")?;
         realm.wait(
@@ -675,7 +734,17 @@ impl LocalRealm {
     }
 
     fn spawn(&mut self, exe: &Path, args: &[String], name: &str) -> io::Result<()> {
-        let out = fs::File::create(self.log_dir.join(format!("{name}.log")))?;
+        let mut options = fs::File::options();
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            // Allow log viewers, but no second launcher may replace our discovery log.
+            options.share_mode(1); // FILE_SHARE_READ
+        }
+        let out = options
+            .write(true)
+            .create_new(true)
+            .open(self.log_dir.join(format!("{name}.log")))?;
         let err = out.try_clone()?;
         let mut command = Command::new(exe);
         command
@@ -692,7 +761,7 @@ impl LocalRealm {
         Ok(())
     }
 
-    fn wait(&mut self, ready: impl Fn() -> bool, name: &str) -> io::Result<()> {
+    fn wait(&mut self, mut ready: impl FnMut() -> bool, name: &str) -> io::Result<()> {
         let started = Instant::now();
         while started.elapsed() < START_TIMEOUT {
             if ready() {
@@ -783,6 +852,43 @@ mod tests {
         assert_eq!(adopt_install(&old, &home), home);
         assert_eq!(adopt_install(&home, &home), home);
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn admin_discovery_only_accepts_this_startups_loopback_listener() {
+        let good = br#"{"address":"127.0.0.1:51035","event":"admin_listening"}"#;
+        assert_eq!(admin_address(good), Some("127.0.0.1:51035".parse().unwrap()));
+        for bad in [
+            r#"{"event":"admin_listening","address":"0.0.0.0:51035"}"#,
+            r#"{"event":"admin_listening","address":"127.0.0.1:0"}"#,
+            r#"{"event":"studio_listening","address":"127.0.0.1:51035"}"#,
+            r#"{"event":"admin_listening","address":"127.0.0.1:51"#,
+        ] {
+            assert_eq!(admin_address(bad.as_bytes()), None);
+        }
+        for stop in ["admin_unavailable", "listening"] {
+            let mut log = format!("{{\"event\":\"{stop}\"}}\n").into_bytes();
+            log.extend(good);
+            assert_eq!(admin_address(&log), None);
+        }
+    }
+
+    #[test]
+    fn only_supported_installs_enable_admin_even_when_hosting() {
+        let dir = std::env::temp_dir().join(format!("osfr-admin-version-{}", std::process::id()));
+        let mut s = LocalSettings::packaged(&dir);
+        s.host = Some("0.0.0.0".parse().unwrap());
+        s.public = Some("203.0.113.8".parse().unwrap());
+        let marker = dir.join("server/.osfr-release.json");
+        fs::create_dir_all(marker.parent().unwrap()).unwrap();
+        for (tag, enabled) in [("v0.1.35", false), ("v0.1.37", true)] {
+            fs::write(&marker, format!(r#"{{"tag":"{tag}"}}"#)).unwrap();
+            let args = gateway_args(&s, &dir, &plan());
+            assert_eq!(args.windows(2).any(|p| p == ["--admin-port", "0"]), enabled);
+            assert_eq!(args.iter().any(|a| a == "--security-log"), enabled);
+            assert!(!args.iter().any(|a| a == "--admin-bind"));
+        }
+        fs::remove_dir_all(dir).unwrap();
     }
 
     fn settings() -> LocalSettings {
@@ -980,6 +1086,7 @@ mod tests {
         let id = child.id();
         let realm = LocalRealm {
             children: vec![child],
+            admin_addr: None,
             gateway: "127.0.0.1:1".parse().unwrap(),
             login: "127.0.0.1:1".parse().unwrap(),
             broker: "127.0.0.1:1".parse().unwrap(),

@@ -469,20 +469,11 @@ fn login_at(profile: &Profile, address: SocketAddr) -> Result<SessionToken, Auth
         return Err(AuthError::InvalidReply);
     }
     // The key is not even loaded until the peer passes the pin check.
-    let seed = read_key(&profile.id)?;
-    let key = SigningKey::from_bytes(
-        seed.as_slice()
-            .try_into()
-            .map_err(|_| AuthError::KeyStorage)?,
-    );
-    let mut message = b"osfr-login-v1".to_vec();
-    message.extend(profile.server_identity);
-    message.extend(&challenge[33..65]);
-    message.extend(profile.account_handle.as_bytes());
+    let (public, signature) = sign_login(profile, &profile.server_identity, &challenge[33..65])?;
     let mut proof = b"AUTH2\x02".to_vec();
     proof.extend(&challenge[33..65]);
-    proof.extend(key.verifying_key().to_bytes());
-    proof.extend(key.sign(&message).to_bytes());
+    proof.extend(public);
+    proof.extend(signature);
     let reply = exchange(address, &proof)?;
     if !reply[1..33]
         .iter()
@@ -493,6 +484,44 @@ fn login_at(profile: &Profile, address: SocketAddr) -> Result<SessionToken, Auth
     }
     let token = std::str::from_utf8(&reply[1..33]).map_err(|_| AuthError::InvalidReply)?;
     SessionToken::new(token.to_owned()).map_err(|_| AuthError::InvalidReply)
+}
+
+/// The admin service uses the login transcript but a separate, fixed signing domain.
+/// Never sign a game broker's challenge here, even if it came from loopback.
+pub fn admin_proof(
+    profile_id: &str,
+    server_id: &[u8; 32],
+    nonce: &[u8; 32],
+) -> Result<(String, String), AuthError> {
+    let panel = crate::patch::sha256(b"osfr-admin-panel-v1").map_err(|_| AuthError::KeyStorage)?;
+    if hex(server_id) != panel {
+        return Err(AuthError::WrongServerIdentity);
+    }
+    let profile = load_profile(profile_id)?;
+    if profile.account_handle != crate::local::LOCAL_HANDLE {
+        return Err(AuthError::InvalidProfile);
+    }
+    let (public, signature) = sign_login(&profile, server_id, nonce)?;
+    Ok((hex(&public), hex(&signature)))
+}
+
+fn sign_login(
+    profile: &Profile,
+    server_id: &[u8; 32],
+    nonce: &[u8],
+) -> Result<([u8; 32], [u8; 64]), AuthError> {
+    let seed = read_key(&profile.id)?;
+    let key = SigningKey::from_bytes(
+        seed.as_slice()
+            .try_into()
+            .map_err(|_| AuthError::KeyStorage)?,
+    );
+    let mut message = Vec::with_capacity(13 + 64 + profile.account_handle.len());
+    message.extend(b"osfr-login-v1");
+    message.extend(server_id);
+    message.extend(nonce);
+    message.extend(profile.account_handle.as_bytes());
+    Ok((key.verifying_key().to_bytes(), key.sign(&message).to_bytes()))
 }
 
 // Reuse the existing launch token without changing the lead-owned handoff code.

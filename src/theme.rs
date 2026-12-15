@@ -1,6 +1,5 @@
 //! (R) Launcher art direction and image layout, not recovered historical UI code.
 use eframe::egui::{self, Color32, FontId, RichText, Stroke, Vec2};
-use std::collections::VecDeque;
 
 pub const INK: Color32 = Color32::from_rgb(243, 249, 255);
 pub const DARK_INK: Color32 = Color32::from_rgb(38, 50, 66);
@@ -36,14 +35,6 @@ pub enum ButtonSkin {
     Tab { selected: bool },
 }
 
-struct GrowingVine {
-    texture: egui::TextureHandle,
-    source: egui::ColorImage,
-    order: Vec<u32>,
-    last_cutoff: Option<u32>,
-}
-
-pub const VINE_ROOTS: [[usize; 2]; 4] = [[10, 161], [11, 180], [8, 161], [9, 189]];
 pub struct UiArt {
     backdrop: egui::TextureHandle,
     buttons: [egui::TextureHandle; 4],
@@ -60,7 +51,7 @@ pub struct UiArt {
     thumb_ring: egui::TextureHandle,
     github_mark: egui::TextureHandle,
     icons: [egui::TextureHandle; 3],
-    vines: Vec<GrowingVine>,
+    vine: egui::TextureHandle,
 }
 
 const FRAME_OFFSETS: &[usize] = include!(concat!(env!("OUT_DIR"), "/frame_offsets.rs"));
@@ -77,32 +68,6 @@ impl UiArt {
                 load_texture(ctx, $name, include_bytes!(concat!("../assets/ui/", $name)))?
             };
         }
-        let vines = vec![
-            load_vine(
-                ctx,
-                "vine 1",
-                include_bytes!("../assets/ui/vine_1.png"),
-                VINE_ROOTS[0],
-            )?,
-            load_vine(
-                ctx,
-                "vine 2",
-                include_bytes!("../assets/ui/vine_2.png"),
-                VINE_ROOTS[1],
-            )?,
-            load_vine(
-                ctx,
-                "vine 3",
-                include_bytes!("../assets/ui/vine_3.png"),
-                VINE_ROOTS[2],
-            )?,
-            load_vine(
-                ctx,
-                "vine 4",
-                include_bytes!("../assets/ui/vine_4.png"),
-                VINE_ROOTS[3],
-            )?,
-        ];
         Ok(Self {
             backdrop: load_texture(ctx, "backdrop", backdrop_frame(0))?,
             buttons: [
@@ -138,28 +103,26 @@ impl UiArt {
                 texture!("icon_leaf_blue.png"),
                 texture!("icon_sprig_blue.png"),
             ],
-            vines,
+            vine: texture!("vine_1.png"),
         })
     }
 
-    pub fn repaint_vines(&mut self, growth: f32) -> bool {
-        let mut changed = false;
-        for vine in &mut self.vines {
-            let cutoff = growth_cutoff(&vine.order, growth);
-            if vine.last_cutoff == Some(cutoff) {
-                continue;
+    // Reveal both shoots from their roots without cloning and re-uploading a texture per frame.
+    pub(super) fn canopy(&self, painter: &egui::Painter, bar: egui::Rect, growth: f32) {
+        let size = Vec2::new(160.0, 40.0);
+        for right in [false, true] {
+            let x = if right { bar.right() - size.x } else { bar.left() };
+            let rect = egui::Rect::from_min_size(egui::pos2(x, bar.top() - 8.0), size);
+            let mut uv = unit_uv();
+            let mut clip = rect;
+            if right {
+                std::mem::swap(&mut uv.min.x, &mut uv.max.x);
+                clip.min.x = rect.right() - size.x * growth;
+            } else {
+                clip.max.x = rect.left() + size.x * growth;
             }
-            let mut image = vine.source.clone();
-            for (pixel, order) in image.pixels.iter_mut().zip(&vine.order) {
-                if *order == u32::MAX || *order >= cutoff {
-                    *pixel = Color32::TRANSPARENT;
-                }
-            }
-            vine.texture.set(image, egui::TextureOptions::LINEAR);
-            vine.last_cutoff = Some(cutoff);
-            changed = true;
+            painter.with_clip_rect(clip).image(self.vine.id(), rect, uv, Color32::WHITE);
         }
-        changed
     }
 
     /// Decode only the visible frame, never a backlog after switching tabs.
@@ -253,84 +216,6 @@ fn load_texture(
         egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw()),
         egui::TextureOptions::LINEAR,
     ))
-}
-
-fn load_vine(
-    ctx: &egui::Context,
-    name: &str,
-    bytes: &[u8],
-    root: [usize; 2],
-) -> Result<GrowingVine, String> {
-    let rgba = image::load_from_memory(bytes)
-        .map_err(|_| format!("The bundled {name} art could not be decoded."))?
-        .into_rgba8();
-    let size = [rgba.width() as usize, rgba.height() as usize];
-    let source = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
-    let order = growth_order(&source, root);
-    let texture = ctx.load_texture(
-        name,
-        egui::ColorImage::filled(size, Color32::TRANSPARENT),
-        egui::TextureOptions::LINEAR,
-    );
-    Ok(GrowingVine {
-        texture,
-        source,
-        order,
-        last_cutoff: Some(0),
-    })
-}
-
-fn growth_order(image: &egui::ColorImage, root: [usize; 2]) -> Vec<u32> {
-    let [width, height] = image.size;
-    let mut order = vec![u32::MAX; width * height];
-    if root[0] >= width || root[1] >= height {
-        return order;
-    }
-    let root_index = root[1] * width + root[0];
-    if image.pixels[root_index].a() == 0 {
-        return order;
-    }
-    order[root_index] = 0;
-    let mut queue = VecDeque::from([root_index]);
-    while let Some(index) = queue.pop_front() {
-        let x = index % width;
-        let y = index / width;
-        let next_order = order[index] + 1;
-        for dy in -1_i32..=1 {
-            for dx in -1_i32..=1 {
-                if dx == 0 && dy == 0 {
-                    continue;
-                }
-                let nx = x as i32 + dx;
-                let ny = y as i32 + dy;
-                if nx < 0 || ny < 0 || nx >= width as i32 || ny >= height as i32 {
-                    continue;
-                }
-                let next = ny as usize * width + nx as usize;
-                if image.pixels[next].a() > 0 && order[next] == u32::MAX {
-                    order[next] = next_order;
-                    queue.push_back(next);
-                }
-            }
-        }
-    }
-    order
-}
-
-fn growth_cutoff(order: &[u32], growth: f32) -> u32 {
-    if !growth.is_finite() || growth <= 0.0 {
-        return 0;
-    }
-    if growth >= 1.0 {
-        return u32::MAX;
-    }
-    let max = order
-        .iter()
-        .copied()
-        .filter(|d| *d != u32::MAX)
-        .max()
-        .unwrap_or(0);
-    ((max + 1) as f32 * growth).ceil() as u32
 }
 
 fn add_quad(mesh: &mut egui::Mesh, texture_size: [usize; 2], dst: egui::Rect, src: egui::Rect) {
@@ -587,16 +472,21 @@ pub fn button(
         response.hovered(),
         response.is_pointer_button_down_on(),
     );
-    // The selected tab's image has a leaf above a shorter body: grow its box so the green body covers the
-    // plank's footprint, `rect.shrink(2)` (margins measured on both tab images at the 0.5 art scale).
-    let art_rect = match skin {
-        ButtonSkin::Tab { selected: true } => egui::Rect::from_min_max(
-            response.rect.min - Vec2::new(0.0, 11.5),
-            response.rect.max + Vec2::new(7.0, -1.0),
-        ),
-        _ => response.rect.shrink(1.0),
-    };
+    // The shoot above the selected plank extends into the header, not its hit box.
+    let mut art_rect = response.rect.shrink(1.0);
+    if matches!(skin, ButtonSkin::Tab { selected: true }) {
+        art_rect.min.y -= 10.0;
+    }
     let mut shapes = vec![nine_slice(texture, art_rect, cx, cy, bead_period)];
+    if enabled && matches!(skin, ButtonSkin::Play) && response.hovered() {
+        let t = ui.input(|i| (i.time * 0.8).fract()) as f32;
+        let at = egui::pos2(art_rect.left() + 55.0 + t * (art_rect.width() - 110.0), art_rect.top() + 14.0);
+        let radius = 7.0 * (std::f32::consts::PI * t).sin();
+        for delta in [Vec2::X * radius, Vec2::Y * radius] {
+            shapes.push(egui::Shape::line_segment([at - delta, at + delta], Stroke::new(2.0_f32, Color32::WHITE)));
+        }
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+    }
     if response.has_focus() {
         shapes.extend(focus_shapes(response.rect));
     }
