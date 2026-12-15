@@ -79,6 +79,18 @@ pixel thresholds. Vines use roots `[10,161]`, `[11,180]`, `[8,161]`,
 checks full reveal and the 0.3/0.8 growth states against the protected wordmark,
 starburst and other banner copy boxes.
 
+## Play scenery
+
+One backdrop fills the entire window behind the tabs, news, and Play controls. For a private
+motion build, set `LAUNCHER_FLIGHT` to the absolute path of a silent, looping 24 fps MJPEG
+before running `build.ps1`. The launcher embeds it and needs no external player or media files.
+Playback pauses while the game runs, on other tabs and when minimized. Unset the variable to
+build with the still again. Keep private footage outside the repository.
+
+Export from a seamless 16:9 video with `ffmpeg -i loop.mp4 -an -vf fps=24,scale=960:540:flags=lanczos -pix_fmt yuvj420p -q:v 5 -c:v mjpeg -f mjpeg flight.mjpg`.
+Keep points of interest near the upper center: the viewport crops the sides in narrow windows and
+the controls cover the lower third.
+
 ## Redesign art (2026-10-30)
 
 The launcher redesign replaced the beaded skin, the vines and the 3:1 banner with painted Free Realms style art: `backdrop.png`, `button_*.png`, `play_*.png`, `tab_*.png`, `panel.png`, `list_row.png`, `text_field.png`, `pip_*.png`, `plank.png`, the three `icon_*.png`, `logo.png` and `hero_cast.png`. All of it is original, AI-generated art made for this project (sprite sheets from GPT Image, prompted by the project lead and owner; the background, frames and PLAY pill from Codex image generation), cut, trimmed and resized to 2x by lab scripts. No game client files or third-party art. Hover, pressed and disabled states are derived from each normal state (brightness and desaturation).

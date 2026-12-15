@@ -8,7 +8,7 @@ Windows GUI builds (W86b, 2026-10-16).
 |---|---|---|---|
 | eframe (includes egui) | 0.33.3 | MIT OR Apache-2.0 | Native window, widgets, focus, OpenGL renderer, accessibility |
 | gilrs | 0.11.0 | MIT OR Apache-2.0 | Requested controller API; XInput backend on Windows |
-| image | 0.25.9 | MIT OR Apache-2.0 | Decode existing PNG banner and save renderer screenshot; PNG only |
+| image | 0.25.9 | MIT OR Apache-2.0 | Decode PNG artwork and JPEG scenery frames; save renderer screenshots |
 | log | 0.4.34 | MIT OR Apache-2.0 | Opt-in eframe/glutin/winit diagnostics; already present transitively, no additional package resolved |
 | serde | 1.0.229 | MIT OR Apache-2.0 | Reuse the existing controller layout schema |
 | serde_json | 1.0.151 | MIT OR Apache-2.0 | Read existing `scripts/launcher/gamepad.json` |

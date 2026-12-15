@@ -1,5 +1,5 @@
 //! The launcher window as the approved redesign mockup (2026-10-30, v0.3.1): a navy top bar with the
-//! small logo and plank tabs; Play = news cards beside a vine-framed hero scene with the play dock on it;
+//! small logo and plank tabs; Play = news and a play dock over full-window scenery;
 //! Host = mode cards and fields beside a setup check; Settings in the same purple panel.
 use super::*;
 use theme::Piece;
@@ -168,7 +168,7 @@ impl Launcher {
                 ui,
                 egui::Rect::from_min_size(full.min, Vec2::new(left, full.height())),
             );
-            self.hero_window(
+            self.play_controls(
                 ui,
                 egui::Rect::from_min_max(
                     egui::pos2(full.min.x + left + 16.0, full.min.y),
@@ -176,7 +176,7 @@ impl Launcher {
                 ),
             );
         } else {
-            self.hero_window(ui, full);
+            self.play_controls(ui, full);
         }
     }
 
@@ -1001,49 +1001,9 @@ impl Launcher {
         }
     }
 
-    fn hero_window(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
-        // The art is cropped to the middle of the frame's vine bands, so no edge shows outside them
-        // (bands measured on hero_frame.png, drawn at the 0.5 art scale).
-        let scene = egui::Rect::from_min_max(
-            rect.min + Vec2::new(46.0, 54.0),
-            rect.max - Vec2::new(46.0, 40.0),
-        );
-        self.art
-            .draw_backdrop(&ui.painter().with_clip_rect(scene), scene);
-        let [tw, th] = self.art.hero().size();
-        let height = scene.height() * 0.86;
-        let size = Vec2::new(height * tw as f32 / th as f32, height);
-        let cast = egui::Rect::from_min_size(
-            egui::pos2(scene.center().x - size.x / 2.0, scene.bottom() - height),
-            size,
-        );
-        ui.painter().with_clip_rect(scene).image(
-            self.art.hero().id(),
-            cast,
-            theme::unit_uv(),
-            Color32::WHITE,
-        );
-        // Scrim: a soft dark gradient under the dock so it sits on calm ground, not the busy art.
-        let scrim = egui::Rect::from_min_max(
-            egui::pos2(scene.left(), scene.bottom() - DOCK_H - 80.0),
-            scene.max,
-        );
-        let mut mesh = egui::Mesh::default();
-        for (pos, alpha) in [
-            (scrim.left_top(), 0),
-            (scrim.right_top(), 0),
-            (scrim.right_bottom(), 150),
-            (scrim.left_bottom(), 150),
-        ] {
-            mesh.colored_vertex(pos, Color32::from_black_alpha(alpha));
-        }
-        mesh.add_triangle(0, 1, 2);
-        mesh.add_triangle(0, 2, 3);
-        ui.painter().with_clip_rect(scene).add(mesh);
-        self.art.piece(ui.painter(), Piece::HeroFrame, rect);
-        // The frame's bottom vine ends 54 points above `rect`; keep 14 points clear.
+    fn play_controls(&mut self, ui: &mut egui::Ui, scene: egui::Rect) {
         let dock_w = (scene.width() * 0.62).clamp(260.0, 440.0);
-        let bottom = rect.bottom() - 68.0;
+        let bottom = scene.bottom() - 26.0;
         let dock = egui::Rect::from_min_max(
             egui::pos2(scene.center().x - dock_w / 2.0, bottom - DOCK_H),
             egui::pos2(scene.center().x + dock_w / 2.0, bottom),

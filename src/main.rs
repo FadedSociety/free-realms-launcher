@@ -2003,6 +2003,9 @@ impl eframe::App for Launcher {
             }
         }
         self.focus_targets.clear();
+        if self.child.is_none() && !self.settings_page && !self.servers_page && !self.host_page {
+            self.art.advance_flight(ctx);
+        }
         self.art.draw_backdrop(
             &ctx.layer_painter(egui::LayerId::background()),
             ctx.content_rect(),

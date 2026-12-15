@@ -12,7 +12,7 @@ license = "AGPL-3.0-or-later"
 [dependencies]
 eframe = { version = "=0.33.3", default-features = false, features = ["glow", "default_fonts", "accesskit"] }
 gilrs = { version = "=0.11.0", default-features = false, features = ["xinput"] }
-image = { version = "=0.25.9", default-features = false, features = ["png"] }
+image = { version = "=0.25.9", default-features = false, features = ["png", "jpeg"] }
 log = { version = "=0.4.34", features = ["std"] }
 miniz_oxide = "=0.8.9"
 semver = "=1.0.28"

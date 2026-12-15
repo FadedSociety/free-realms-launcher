@@ -22,7 +22,6 @@ pub fn display(size: f32) -> FontId {
 #[derive(Clone, Copy, Debug)]
 pub enum Piece {
     TopBar,
-    HeroFrame,
     Card,
     ModeCard,
     ModeCardOn,
@@ -54,15 +53,21 @@ pub struct UiArt {
     list_row: egui::TextureHandle,
     text_field: egui::TextureHandle,
     pips: [egui::TextureHandle; 4],
-    hero: egui::TextureHandle,
+    frame: usize,
     top_bar: egui::TextureHandle,
-    hero_frame: egui::TextureHandle,
     mode_card: [egui::TextureHandle; 2],
     teal: egui::TextureHandle,
     thumb_ring: egui::TextureHandle,
     github_mark: egui::TextureHandle,
     icons: [egui::TextureHandle; 3],
     vines: Vec<GrowingVine>,
+}
+
+const FRAME_OFFSETS: &[usize] = include!(concat!(env!("OUT_DIR"), "/frame_offsets.rs"));
+
+fn backdrop_frame(index: usize) -> &'static [u8] {
+    let data = include_bytes!(env!("BACKDROP_PATH"));
+    &data[FRAME_OFFSETS[index]..FRAME_OFFSETS[index + 1]]
 }
 
 impl UiArt {
@@ -99,7 +104,7 @@ impl UiArt {
             )?,
         ];
         Ok(Self {
-            backdrop: texture!("backdrop.png"),
+            backdrop: load_texture(ctx, "backdrop", backdrop_frame(0))?,
             buttons: [
                 texture!("button_normal.png"),
                 texture!("button_hover.png"),
@@ -122,9 +127,8 @@ impl UiArt {
                 texture!("pip_error.png"),
                 texture!("pip_disabled.png"),
             ],
-            hero: texture!("hero_cast.png"),
+            frame: 0,
             top_bar: texture!("top_bar.png"),
-            hero_frame: texture!("hero_frame.png"),
             mode_card: [texture!("mode_card.png"), texture!("mode_card_on.png")],
             teal: texture!("teal_button.png"),
             thumb_ring: texture!("thumb_ring.png"),
@@ -158,11 +162,47 @@ impl UiArt {
         changed
     }
 
+    /// Decode only the visible frame, never a backlog after switching tabs.
+    pub fn advance_flight(&mut self, ctx: &egui::Context) {
+        const FPS: f64 = 24.0;
+        let count = FRAME_OFFSETS.len() - 1;
+        if count == 1 || ctx.input(|i| i.viewport().minimized == Some(true)) {
+            return;
+        }
+        let tick = ctx.input(|i| i.time) * FPS;
+        let frame = tick as usize % count;
+        if self.frame != frame {
+            if let Ok(image) = image::load_from_memory(backdrop_frame(frame)) {
+                let rgb = image.into_rgb8();
+                let size = [rgb.width() as usize, rgb.height() as usize];
+                self.backdrop.set(
+                    egui::ColorImage::from_rgb(size, &rgb),
+                    egui::TextureOptions::LINEAR,
+                );
+            }
+            self.frame = frame;
+        }
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64((1.0 - tick.fract()) / FPS));
+    }
+
     pub fn draw_backdrop(&self, painter: &egui::Painter, rect: egui::Rect) {
         let [width, height] = self.backdrop.size();
         let uv = cover_uv([width, height], rect);
         painter.image(self.backdrop.id(), rect, uv, Color32::WHITE);
-        painter.rect_filled(rect, 0, Color32::from_rgba_unmultiplied(5, 20, 43, 102));
+        // One continuous view behind the whole window. Fade only near the chrome
+        // and the status line so the center keeps the original daylight colors.
+        let mut mesh = egui::Mesh::default();
+        for (height, alpha) in [(0.0, 148), (0.23, 0), (0.56, 0), (0.9, 140), (1.0, 238)] {
+            let y = rect.top() + height * rect.height();
+            let color = Color32::from_rgba_unmultiplied(3, 24, 46, alpha);
+            mesh.colored_vertex(egui::pos2(rect.left(), y), color);
+            mesh.colored_vertex(egui::pos2(rect.right(), y), color);
+        }
+        for i in (0..mesh.vertices.len() as u32 - 2).step_by(2) {
+            mesh.add_triangle(i, i + 1, i + 2);
+            mesh.add_triangle(i + 1, i + 3, i + 2);
+        }
+        painter.add(mesh);
     }
 
     pub fn icon(&self, painter: &egui::Painter, index: usize, rect: egui::Rect) {
@@ -175,7 +215,6 @@ impl UiArt {
     pub fn piece(&self, painter: &egui::Painter, piece: Piece, rect: egui::Rect) {
         let (texture, cx, cy) = match piece {
             Piece::TopBar => (&self.top_bar, 60.0, 58.0),
-            Piece::HeroFrame => (&self.hero_frame, 170.0, 170.0),
             Piece::Card => (&self.list_row, 56.0, 56.0),
             Piece::ModeCard => (&self.mode_card[0], 56.0, 56.0),
             Piece::ModeCardOn => (&self.mode_card[1], 60.0, 60.0),
@@ -191,11 +230,6 @@ impl UiArt {
     /// GitHub's mark (Primer Octicons, MIT), white on clear for tinting.
     pub fn github_mark(&self) -> &egui::TextureHandle {
         &self.github_mark
-    }
-
-    /// The cast that stands over the play dock (redesign 2026-10-30).
-    pub fn hero(&self) -> &egui::TextureHandle {
-        &self.hero
     }
 
     pub fn pip(&self, painter: &egui::Painter, index: usize, rect: egui::Rect) {

@@ -53,8 +53,8 @@ in Settings. A realm's pinned patch manifest can install or repair files in that
 copy. It never executes a batch file or runs Python.
 
 The current W98 skin follows design direction A: deep-blue glass panels,
-raised bumpy frames, glossy green controls, attached tabs and an imagegen forest
-backdrop. Four orange vines grow from the banner wordmark on launch. Art sources,
+raised bumpy frames, glossy green controls, attached tabs and a full-window
+backdrop (see `assets/ui/README.md` for optional motion builds). Four orange vines grow from the banner wordmark on launch. Art sources,
 hashes and slice boxes are listed in `assets/ui/README.md`; review captures and
 the readability audit are in `lab/reports/rust-launcher-w98/`.
 
