@@ -2,10 +2,11 @@
 
 mod controller;
 mod diagnostics;
+mod download;
 mod redesign;
 
 /// The status line a fresh launcher starts with; the Get started button stands in for it.
-pub(crate) const INTRO: &str = "Choose your client copy in Settings, then select a realm.";
+pub(crate) const INTRO: &str = "Download the client on Play or choose an existing folder in Settings.";
 mod theme;
 
 use controller::{Controller, Navigation};
@@ -96,8 +97,7 @@ type ClientOutcome = Result<(PatchReport, Result<PatchReport, String>), String>;
 struct ClientJob {
     folder: PathBuf,
     cancel: Arc<AtomicBool>,
-    /// The client download, then the full asset install (a failed install still leaves a
-    /// playable client: the game streams what is missing).
+    /// Only a finished base client and asset pass may switch the main button to Play.
     result: mpsc::Receiver<ClientOutcome>,
     progress: Arc<Mutex<Progress>>,
 }
@@ -481,12 +481,14 @@ pub(crate) enum FocusTarget {
     AddRealm,
     LoginProfile,
     Play,
+    PauseDownload,
     JoinAddress,
     JoinBroker,
     JoinIdentity,
     JoinHandle,
     CreateKey,
     CopyPublicKey,
+    Advanced,
     ClientFolder,
     LocaleFolder,
     WindowWidth,
@@ -500,66 +502,6 @@ pub(crate) enum FocusTarget {
     CancelPatch,
     VerifyPatch,
     Back,
-}
-
-#[cfg(test)]
-pub(crate) fn focus_order(
-    settings: bool,
-    realm_count: usize,
-    patch_active: bool,
-    public_key_ready: bool,
-) -> Vec<FocusTarget> {
-    let mut order = vec![FocusTarget::RealmsTab, FocusTarget::SettingsTab];
-    if settings {
-        order.extend([
-            FocusTarget::JoinAddress,
-            FocusTarget::JoinBroker,
-            FocusTarget::JoinIdentity,
-            FocusTarget::JoinHandle,
-            FocusTarget::CreateKey,
-        ]);
-        if public_key_ready {
-            order.push(FocusTarget::CopyPublicKey);
-        }
-        order.extend([
-            FocusTarget::ClientFolder,
-            FocusTarget::LocaleFolder,
-            FocusTarget::PatchUrl,
-            FocusTarget::PatchMirror,
-            FocusTarget::PatchPin,
-        ]);
-        if patch_active {
-            order.push(FocusTarget::CancelPatch);
-        }
-        order.extend([
-            FocusTarget::WindowWidth,
-            FocusTarget::WindowHeight,
-            FocusTarget::ResolutionSmall,
-            FocusTarget::ResolutionLarge,
-            FocusTarget::ControllerToggle,
-            FocusTarget::VerifyPatch,
-            FocusTarget::Back,
-        ]);
-    } else {
-        order.extend((0..realm_count).map(FocusTarget::RealmRow));
-        order.extend([FocusTarget::AddAddress, FocusTarget::AddRealm]);
-        if patch_active {
-            order.push(FocusTarget::CancelPatch);
-        }
-        order.extend([FocusTarget::Play, FocusTarget::LoginProfile]);
-    }
-    order
-}
-
-#[cfg(test)]
-pub(crate) fn focus_sequence_matches(
-    actual: &[FocusTarget],
-    settings: bool,
-    realm_count: usize,
-    patch_active: bool,
-    public_key_ready: bool,
-) -> bool {
-    actual == focus_order(settings, realm_count, patch_active, public_key_ready)
 }
 
 fn next_focus_index(current: Option<usize>, len: usize, forward: bool) -> Option<usize> {
@@ -648,8 +590,6 @@ pub(crate) struct Launcher {
     news_open: Option<osfr_launcher::release::NewsItem>,
     /// v0.3.12 (owner 2026-11-12): the welcome popup with the first steps is open.
     welcome_open: bool,
-    /// v0.3.12: its "Don't show this again" box, remembered in launcher.json (`hide_welcome`).
-    welcome_hidden: bool,
     /// Test aid: open the newest release's notes when the news arrives.
     notes_preview: bool,
     /// The client folder the fonts were last chosen for, and whether the game's font is in use.
@@ -700,6 +640,10 @@ pub(crate) struct Launcher {
     /// L070: the last PLAY stopped on a missing DirectX runtime; the installer link shows.
     directx_missing: bool,
     client_job: Option<ClientJob>,
+    download_pending: bool,
+    download_preview: bool,
+    advanced_open: bool,
+    trail: download::Trail,
 }
 
 impl Launcher {
@@ -759,7 +703,6 @@ impl Launcher {
             fit_size: Vec2::ZERO,
             news_open: None,
             welcome_open: false,
-            welcome_hidden: false,
             notes_preview: false,
             font_client: String::new(),
             game_font: false,
@@ -800,6 +743,10 @@ impl Launcher {
             host_public: String::new(),
             directx_missing: false,
             client_job: None,
+            download_pending: false,
+            download_preview: false,
+            advanced_open: false,
+            trail: download::Trail::default(),
         })
     }
 
@@ -839,17 +786,19 @@ impl Launcher {
             return;
         }
         if self.client_job.is_some() {
-            self.message = "Wait for the client download to finish, or stop it in Settings.".into();
+            self.message = "Return to Play to see or pause your download.".into();
             return;
         }
         if !self.patch_allows_play() {
             self.message = "Finish verifying the selected realm's patch before playing.".into();
             return;
         }
-        if !client_folder_ok(&self.client) {
-            self.settings_page = true;
+        if self.needs_client() {
+            self.settings_page = false;
+            self.servers_page = false;
+            self.host_page = false;
             self.message = if self.client.trim().is_empty() {
-                "Choose the client folder before playing.".into()
+                "Choose Download Client on the Play tab.".into()
             } else {
                 "The client folder has no FreeRealms.exe (moved or not downloaded). Choose it again, or download the client.".into()
             };
@@ -934,7 +883,7 @@ impl Launcher {
             return;
         }
         if self.client_job.is_some() {
-            self.message = "Wait for the client download to finish, or stop it in Settings.".into();
+            self.message = "Return to Play to see or pause your download.".into();
             return;
         }
         let Some(root) = self.launcher_dir.clone() else {
@@ -979,10 +928,12 @@ impl Launcher {
             };
             local.host = Some(address);
         }
-        if !client_folder_ok(&self.client) {
-            self.settings_page = true;
+        if self.needs_client() {
+            self.settings_page = false;
+            self.servers_page = false;
+            self.host_page = false;
             self.message = if self.client.trim().is_empty() {
-                "Choose the client folder before playing.".into()
+                "Choose Download Client on the Play tab.".into()
             } else {
                 "The client folder has no FreeRealms.exe (moved or not downloaded). Choose it again, or download the client.".into()
             };
@@ -1165,15 +1116,28 @@ impl Launcher {
         }
     }
 
-    /// L070: download (or repair) the client into `client/` beside the launcher from the
+    /// L070: download (or repair) the client into the managed `client/` folder from the
     /// community host; the client folder setting points there once every file checks out.
     fn start_client_download(&mut self) {
         let Some(root) = self.launcher_dir.clone() else {
             return;
         };
-        if self.screenshot.is_some() || self.update_installing() || self.client_job.is_some() {
+        if self.screenshot.is_some()
+            || self.update_installing()
+            || self.client_job.is_some()
+            || self.patch_active()
+            || self.pending.is_some()
+            || self.pending_local.is_some()
+            || self.child.is_some()
+            || self.play_after_server
+        {
             return;
         }
+        // A partial install can contain FreeRealms.exe long before the assets land.
+        self.download_pending = true;
+        self.patch_attempt = None;
+        self.patch_ready = None;
+        self.save_prefs();
         let folder = root.join("client");
         let cancel = Arc::new(AtomicBool::new(false));
         let progress = Arc::new(Mutex::new(Progress::default()));
@@ -1188,6 +1152,10 @@ impl Launcher {
             // Owner 2026-11-04: every game asset is installed now, none streamed in play.
             let outcome = patch::download_client(&target, &stopping, &mut update).map(|client| {
                 let assets = full_assets::install(&target, &stopping, &mut update);
+                update(&Progress {
+                    phase: "Finishing",
+                    ..Default::default()
+                });
                 // Owner 2026-11-05: the files the community host lacks come from our bucket. PLAY
                 // tries again if this one fails.
                 if let Err(error) = osfr_launcher::fill::install(&target, &stopping) {
@@ -1200,7 +1168,7 @@ impl Launcher {
             });
             let _ = sender.send(outcome);
         });
-        self.message = "Fetching the client list from the community host...".into();
+        self.message = INTRO.into();
         self.client_job = Some(ClientJob {
             folder,
             cancel,
@@ -1213,48 +1181,33 @@ impl Launcher {
         let Some(job) = &self.client_job else {
             return;
         };
-        match job.result.try_recv() {
-            Ok(Ok((client, assets))) => {
-                self.client = job.folder.display().to_string();
-                self.message = match assets {
-                    Ok(assets) => format!(
-                        "Client ready in {} ({} files downloaded{}).",
-                        self.client,
-                        client.files_downloaded + assets.files_downloaded,
-                        match assets.unavailable {
-                            0 => String::new(),
-                            n => format!("; {n} listed game files are not on the community host"),
-                        }
-                    ),
-                    Err(error) => format!(
-                        "Client ready in {}, but some game files are not installed yet: {error} Until then the game fetches them while you play.",
-                        self.client
-                    ),
-                };
-                self.client_job = None;
-            }
-            Ok(Err(error)) => {
-                self.message = error;
-                self.client_job = None;
-            }
+        let outcome = match job.result.try_recv() {
+            Ok(outcome) => outcome,
+            Err(mpsc::TryRecvError::Empty) => return,
             Err(mpsc::TryRecvError::Disconnected) => {
-                self.message = "The client download stopped. Download again to resume.".into();
-                self.client_job = None;
+                Err("The download stopped. Resume to continue.".into())
             }
-            Err(mpsc::TryRecvError::Empty) => {
-                let p = job.progress.lock().map(|p| p.clone()).unwrap_or_default();
-                if p.bytes_total > 0 {
-                    self.message = format!(
-                        "{} the client: {} of {} files, {} of {} MB.",
-                        p.phase,
-                        p.files_done,
-                        p.files_total,
-                        p.bytes_done >> 20,
-                        p.bytes_total >> 20
-                    );
+        };
+        let folder = job.folder.to_string_lossy();
+        self.message = if job.cancel.load(Ordering::Relaxed) {
+            "Download paused. Your files are saved.".into()
+        } else {
+            match outcome {
+                Ok((_, Ok(_))) if client_folder_ok(&folder) => {
+                    self.client = folder.into_owned();
+                    self.download_pending = false;
+                    "Ready to play!".into()
                 }
+                Ok((_, Ok(_))) => "FreeRealms.exe is missing. Resume to check the download.".into(),
+                Ok((_, Err(error))) | Err(error) => error,
             }
-        }
+        };
+        self.client_job = None;
+        self.save_prefs();
+    }
+
+    fn needs_client(&self) -> bool {
+        self.download_pending || !client_folder_ok(&self.client)
     }
 
     fn patch_selection(&self) -> PatchSelection {
@@ -1310,6 +1263,7 @@ impl Launcher {
 
     pub(crate) fn load_join_preview(&mut self) {
         self.settings_page = true;
+        self.advanced_open = true;
         self.join_preview = true;
         self.join_address = "192.0.2.42:20042".into();
         self.join_broker = default_broker(&self.join_address);
@@ -1325,6 +1279,9 @@ impl Launcher {
         if self.screenshot.is_some()
             || self.update_installing()
             || self.patch_job.is_some()
+            || self.client_job.is_some()
+            || self.pending_local.is_some()
+            || self.download_pending
             || self.pending.is_some()
             || self.child.is_some()
         {
@@ -1397,6 +1354,7 @@ impl Launcher {
         }
         let selection = self.patch_selection();
         if self.patch_job.is_none()
+            && !self.download_pending
             && !selection.0.is_empty()
             && !selection.2.manifest_url.is_empty()
             && selection.2.manifest_sha256.len() == 64
@@ -1455,10 +1413,9 @@ impl Launcher {
             });
         } else if self.patch_ready.as_ref() == Some(&self.patch_selection()) {
             ui.small("Patch verified. Ready to play.");
-        } else if self.servers[self.selected].patch.manifest_url.is_empty() {
-            ui.small("Local client. Set a realm patch URL in Settings to receive updates.");
+
         } else {
-            ui.small("Patch required. Use Verify and repair in Settings to retry.");
+            ui.small("Patch required. Use Verify and repair in Advanced settings.");
         }
     }
 
@@ -1687,58 +1644,168 @@ impl Launcher {
         ui.separator();
     }
 
-    fn settings_ui(&mut self, ui: &mut egui::Ui) {
-        let compact = ui.ctx().content_rect().height() < 650.0;
-        theme::heading(
-            ui,
-            "Make yourself at home",
-            if compact {
-                ""
+    pub(crate) fn settings_ui(&mut self, ui: &mut egui::Ui) {
+        let compact = ui.ctx().content_rect().height() < 740.0;
+        let gap = if compact { 3.0 } else { 12.0 };
+        ui.spacing_mut().item_spacing.y = if compact { 3.0 } else { 6.0 };
+        let title = |ui: &mut egui::Ui, text: &str| {
+            ui.label(
+                RichText::new(text)
+                    .font(theme::display(22.0))
+                    .color(Color32::from_rgb(255, 231, 153)),
+            );
+        };
+        if !compact {
+            theme::heading(ui, "Game settings", "");
+            ui.add_space(gap);
+        }
+        title(ui, "Window size");
+        ui.horizontal_wrapped(|ui| {
+            let width = ui.add_sized(
+                Vec2::new(84.0, 36.0),
+                egui::DragValue::new(&mut self.settings.width)
+                    .range(640..=3840)
+                    .suffix(" px"),
+            );
+            self.record_focus(FocusTarget::WindowWidth, &width);
+            theme::focus_outline(ui, &width);
+            ui.label("x");
+            let height = ui.add_sized(
+                Vec2::new(84.0, 36.0),
+                egui::DragValue::new(&mut self.settings.height)
+                    .range(480..=2160)
+                    .suffix(" px"),
+            );
+            self.record_focus(FocusTarget::WindowHeight, &height);
+            theme::focus_outline(ui, &height);
+            for (target, label, width, height) in [
+                (FocusTarget::ResolutionSmall, "1024 x 768", 1024, 768),
+                (FocusTarget::ResolutionLarge, "1280 x 720", 1280, 720),
+            ] {
+                let preset = theme::button(
+                    ui,
+                    &self.art,
+                    label,
+                    Vec2::new(122.0, 38.0),
+                    true,
+                    theme::ButtonSkin::Standard,
+                );
+                self.record_focus(target, &preset);
+                if preset.clicked() {
+                    self.settings = LaunchSettings { width, height };
+                }
+            }
+        });
+        ui.add_space(gap);
+        if !compact {
+            title(ui, "Controls");
+        }
+        let controller = ui
+            .checkbox(
+                &mut self.controller_on,
+                "Use a controller to navigate the launcher",
+            )
+            .on_hover_text("D-pad: move    A: select    B: back    Start: settings");
+        self.record_focus(FocusTarget::ControllerToggle, &controller);
+        theme::focus_outline(ui, &controller);
+        if self.controller_on && !compact {
+            ui.small(&self.controller_status);
+        }
+        ui.add_space(gap);
+        title(ui, "Game folder");
+        if self.client_job.is_some() {
+            ui.label("Downloading your game. Return to Play to see progress or pause.");
+        } else {
+            let client = theme::text_field(
+                ui,
+                &self.art,
+                &mut self.client,
+                "Already installed? Paste the folder containing FreeRealms.exe",
+                Vec2::new(ui.available_width(), 40.0),
+                32768,
+            );
+            self.record_focus(FocusTarget::ClientFolder, &client);
+            if client.changed() && client_folder_ok(&self.client) {
+                self.download_pending = false;
+            }
+            if self.client.trim().is_empty() {
+                if !compact {
+                    ui.small("For a new install, choose Download Client on the Play tab.");
+                }
+            } else if self.needs_client() {
+                ui.small("Choose a complete game folder or return to Play to finish downloading.");
             } else {
-                "Use a separate, writable copy of your supplied client."
-            },
-        );
+                ui.small("Game found. Your settings are saved automatically.");
+            }
+        }
+        ui.add_space(gap);
+        ui.horizontal(|ui| {
+            let back = theme::button(
+                ui,
+                &self.art,
+                "Back to Play",
+                Vec2::new(176.0, 44.0),
+                true,
+                theme::ButtonSkin::Standard,
+            );
+            self.record_focus(FocusTarget::Back, &back);
+            if back.clicked() {
+                self.settings_page = false;
+                self.host_page = false;
+                self.servers_page = false;
+            }
+    
+            let label = if self.advanced_open {
+                "−   Advanced settings"
+            } else {
+                "+   Advanced settings"
+            };
+            let toggle = ui.add(
+                egui::Button::new(
+                    RichText::new(label)
+                        .font(theme::display(19.0))
+                        .color(Color32::WHITE),
+                )
+                .fill(Color32::from_rgb(53, 46, 99))
+                .corner_radius(8)
+                .min_size(Vec2::new(ui.available_width(), 40.0)),
+            );
+            self.record_focus(FocusTarget::Advanced, &toggle);
+            if toggle.clicked() {
+                self.advanced_open = !self.advanced_open;
+                if self.advanced_open {
+                    toggle.scroll_to_me_animation(Some(egui::Align::TOP), egui::style::ScrollAnimation::none());
+                }
+            }
+        });
+        if !self.advanced_open {
+            return;
+        }
+        ui.add_space(gap);
         self.join_realm_ui(ui, compact);
         let field_height = if compact { 34.0 } else { 42.0 };
-        let client = theme::text_field(
-            ui,
-            &self.art,
-            &mut self.client,
-            "Client folder containing FreeRealms.exe",
-            Vec2::new(ui.available_width(), field_height),
-            32768,
-        );
-        self.record_focus(FocusTarget::ClientFolder, &client);
-        if self.launcher_dir.is_some() {
-            ui.horizontal(|ui| {
-                if let Some(job) = &self.client_job {
-                    if ui.button("Stop the client download").clicked() {
-                        job.cancel.store(true, Ordering::Relaxed);
-                    }
-                } else {
-                    let idle = self.screenshot.is_none() && self.pending.is_none() && self.child.is_none();
-                    if ui
-                        .add_enabled(idle, egui::Button::new("Download the game (about 4.5 GB)"))
-                        .clicked()
-                    {
-                        self.start_client_download();
-                    }
-                }
-                if let Some(root) = &self.launcher_dir {
-                    ui.small(format!(
-                        "From the community host into {}, every game file included. It resumes and checks every file.",
-                        root.join("client").display()
-                    ));
-                }
-            });
+        if !self.needs_client() && self.launcher_dir.is_some() {
+            let idle = self.screenshot.is_none()
+                && self.child.is_none()
+                && self.client_job.is_none()
+                && !self.patch_active()
+                && self.pending.is_none()
+                && self.pending_local.is_none();
+            if ui
+                .add_enabled(idle, egui::Button::new("Repair downloaded client"))
+                .clicked()
+            {
+                self.start_client_download();
+                self.settings_page = false;
+            }
         }
         // GM tools (owner 2026-10-31): the in-game GM panel and the GM Tools / Redeem Code hub trees,
         // built from this client's own UI movies.
-        if client_folder_ok(&self.client) {
+        if !self.needs_client() {
             let folder = PathBuf::from(self.client.trim());
             let installed = osfr_launcher::gm_tools::installed(&folder);
             ui.horizontal(|ui| {
-                let idle = self.screenshot.is_none() && self.child.is_none();
+                let idle = self.screenshot.is_none() && self.child.is_none() && self.client_job.is_none() && !self.patch_active();
                 let label = if installed { "Remove GM tools" } else { "Install GM tools" };
                 if ui.add_enabled(idle, egui::Button::new(label)).clicked() {
                     self.message = match if installed {
@@ -1754,6 +1821,8 @@ impl Launcher {
                 ui.small("The in-game GM panel (for admins and testers) and the Redeem Code tree.");
             });
         }
+        ui.add_space(8.0);
+        ui.label(RichText::new("Language and realm updates").font(theme::display(22.0)));
         let locale = theme::text_field(
             ui,
             &self.art,
@@ -1799,62 +1868,28 @@ impl Launcher {
             64,
         );
         self.record_focus(FocusTarget::PatchPin, &pin);
-        self.patch_progress_ui(ui);
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("Game window").strong());
-            let width = ui.add_sized(
-                Vec2::new(84.0, 36.0),
-                egui::DragValue::new(&mut self.settings.width)
-                    .range(640..=3840)
-                    .suffix(" px"),
+        if self.patch_active() || !self.servers[self.selected].patch.manifest_url.is_empty() {
+            self.patch_progress_ui(ui);
+            let verify = theme::button(
+                ui,
+                &self.art,
+                "Verify and repair",
+                Vec2::new(185.0, 40.0),
+                !self.patch_active()
+                    && !self.needs_client()
+                    && self.pending.is_none()
+                    && self.child.is_none()
+                    && self.screenshot.is_none(),
+                theme::ButtonSkin::Standard,
             );
-            self.record_focus(FocusTarget::WindowWidth, &width);
-            theme::focus_outline(ui, &width);
-            ui.label("x");
-            let height = ui.add_sized(
-                Vec2::new(84.0, 36.0),
-                egui::DragValue::new(&mut self.settings.height)
-                    .range(480..=2160)
-                    .suffix(" px"),
-            );
-            self.record_focus(FocusTarget::WindowHeight, &height);
-            theme::focus_outline(ui, &height);
-            for (target, label, width, height) in [
-                (FocusTarget::ResolutionSmall, "1024 x 768", 1024, 768),
-                (FocusTarget::ResolutionLarge, "1280 x 720", 1280, 720),
-            ] {
-                let preset = theme::button(
-                    ui,
-                    &self.art,
-                    label,
-                    Vec2::new(122.0, 38.0),
-                    true,
-                    theme::ButtonSkin::Standard,
-                );
-                self.record_focus(target, &preset);
-                if preset.clicked() {
-                    self.settings = LaunchSettings { width, height };
-                }
+            self.record_focus(FocusTarget::VerifyPatch, &verify);
+            if verify.clicked() {
+                self.start_patch();
             }
-        });
-        ui.horizontal(|ui| {
-            let controller = ui.checkbox(&mut self.controller_on,"Controller navigation")
-                .on_hover_text("D-pad/stick: move; A: select; B: back; LB: next; Start: settings. Launcher navigation only.");
-            self.record_focus(FocusTarget::ControllerToggle,&controller);
-            theme::focus_outline(ui,&controller);
-            let verify = theme::button(ui,&self.art,"Verify and repair",Vec2::new(166.0,40.0),
-                self.patch_job.is_none() && self.pending.is_none() && self.child.is_none() && self.screenshot.is_none(),theme::ButtonSkin::Standard);
-            self.record_focus(FocusTarget::VerifyPatch,&verify);
-            if verify.clicked() { self.start_patch(); }
-            let back = theme::button(ui,&self.art,"Back to realms",Vec2::new(160.0,40.0),true,theme::ButtonSkin::Standard);
-            self.record_focus(FocusTarget::Back,&back);
-            if back.clicked() { self.settings_page = false; }
-        });
-        if !compact {
-            ui.small(&self.controller_status);
-            ui.small("Settings are session-only. Play keeps configuration and locale backups.");
         }
     }
+
+
 }
 
 impl eframe::App for Launcher {
@@ -2064,6 +2099,9 @@ impl Drop for Launcher {
         if let Some(job) = &self.patch_job {
             job.cancel.store(true, Ordering::Relaxed);
         }
+        if let Some(job) = &self.client_job {
+            job.cancel.store(true, Ordering::Relaxed);
+        }
         if let Some(job) = &self.server_job {
             job.cancel.store(true, Ordering::Relaxed);
         }
@@ -2093,6 +2131,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut client = None;
     let mut focus_play = false;
     let mut test_vine_growth = None;
+    let mut download_preview = false;
     let mut patch_preview = false;
     let mut join_preview = false;
     let mut notes_preview = false;
@@ -2126,6 +2165,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return Err("--test-vine-growth-ms requires a value from 0 to 1500.".into());
             }
             test_vine_growth = Some(millis as f32 / 1500.0);
+        } else if arg == "--test-download" {
+            download_preview = true;
         } else if arg == "--test-patch-progress" {
             patch_preview = true;
         } else if arg == "--test-servers" {
@@ -2160,6 +2201,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .into(),
             );
         }
+    }
+    if download_preview && screenshot.is_none() {
+        return Err("--test-download requires --screenshot; it performs no downloads.".into());
     }
     if patch_preview && screenshot.is_none() {
         return Err(
@@ -2211,10 +2255,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             launcher.start_release_checks(&cc.egui_ctx);
             launcher.load_prefs();
-            // Screenshots skip the saved prefs, so they show the welcome only when asked to.
-            launcher.welcome_open =
-                welcome_preview || (launcher.screenshot.is_none() && !launcher.welcome_hidden);
+            launcher.welcome_open = welcome_preview;
             launcher.patch_preview = patch_preview;
+            launcher.download_preview = download_preview;
             launcher.host_page = host_page;
             launcher.notes_preview = notes_preview;
             if servers_preview {
@@ -2392,7 +2435,7 @@ mod tests {
         assert!(app.message.contains("Could not download"), "{}", app.message);
         assert!(!app.play_after_server);
         finish(&mut app, Ok(outcome()), true);
-        assert_eq!(app.message, "Choose the client folder before playing.");
+        assert_eq!(app.message, "Choose Download Client on the Play tab.");
         assert!(!app.play_after_server && app.server_job.is_none() && app.pending_local.is_none());
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -2635,195 +2678,26 @@ mod tests {
     }
 
     #[test]
-    fn controller_focus_walk_covers_every_home_and_settings_control() {
-        let cases = [
-            (
-                false,
-                2,
-                false,
-                false,
-                vec![
-                    FocusTarget::RealmsTab,
-                    FocusTarget::SettingsTab,
-                    FocusTarget::RealmRow(0),
-                    FocusTarget::RealmRow(1),
-                    FocusTarget::AddAddress,
-                    FocusTarget::AddRealm,
-                    FocusTarget::Play,
-                    FocusTarget::LoginProfile,
-                ],
-            ),
-            (
-                false,
-                2,
-                true,
-                false,
-                vec![
-                    FocusTarget::RealmsTab,
-                    FocusTarget::SettingsTab,
-                    FocusTarget::RealmRow(0),
-                    FocusTarget::RealmRow(1),
-                    FocusTarget::AddAddress,
-                    FocusTarget::AddRealm,
-                    FocusTarget::CancelPatch,
-                    FocusTarget::Play,
-                    FocusTarget::LoginProfile,
-                ],
-            ),
-            (
-                true,
-                2,
-                false,
-                false,
-                vec![
-                    FocusTarget::RealmsTab,
-                    FocusTarget::SettingsTab,
-                    FocusTarget::JoinAddress,
-                    FocusTarget::JoinBroker,
-                    FocusTarget::JoinIdentity,
-                    FocusTarget::JoinHandle,
-                    FocusTarget::CreateKey,
-                    FocusTarget::ClientFolder,
-                    FocusTarget::LocaleFolder,
-                    FocusTarget::PatchUrl,
-                    FocusTarget::PatchMirror,
-                    FocusTarget::PatchPin,
-                    FocusTarget::WindowWidth,
-                    FocusTarget::WindowHeight,
-                    FocusTarget::ResolutionSmall,
-                    FocusTarget::ResolutionLarge,
-                    FocusTarget::ControllerToggle,
-                    FocusTarget::VerifyPatch,
-                    FocusTarget::Back,
-                ],
-            ),
-            (
-                true,
-                2,
-                true,
-                true,
-                vec![
-                    FocusTarget::RealmsTab,
-                    FocusTarget::SettingsTab,
-                    FocusTarget::JoinAddress,
-                    FocusTarget::JoinBroker,
-                    FocusTarget::JoinIdentity,
-                    FocusTarget::JoinHandle,
-                    FocusTarget::CreateKey,
-                    FocusTarget::CopyPublicKey,
-                    FocusTarget::ClientFolder,
-                    FocusTarget::LocaleFolder,
-                    FocusTarget::PatchUrl,
-                    FocusTarget::PatchMirror,
-                    FocusTarget::PatchPin,
-                    FocusTarget::CancelPatch,
-                    FocusTarget::WindowWidth,
-                    FocusTarget::WindowHeight,
-                    FocusTarget::ResolutionSmall,
-                    FocusTarget::ResolutionLarge,
-                    FocusTarget::ControllerToggle,
-                    FocusTarget::VerifyPatch,
-                    FocusTarget::Back,
-                ],
-            ),
-        ];
-        for (settings, realm_count, patch_active, public_key_ready, expected) in cases {
-            assert_eq!(
-                focus_order(settings, realm_count, patch_active, public_key_ready),
-                expected
-            );
-            let mut broken = expected.clone();
-            broken.pop();
-            assert!(!focus_sequence_matches(
-                &broken,
-                settings,
-                realm_count,
-                patch_active,
-                public_key_ready
-            ));
-            let mut reordered = expected.clone();
-            reordered.swap(0, 1);
-            assert!(!focus_sequence_matches(
-                &reordered,
-                settings,
-                realm_count,
-                patch_active,
-                public_key_ready
-            ));
-            if settings {
-                let mut missing_new_control = expected.clone();
-                missing_new_control.retain(|target| *target != FocusTarget::CreateKey);
-                assert!(!focus_sequence_matches(
-                    &missing_new_control,
-                    settings,
-                    realm_count,
-                    patch_active,
-                    public_key_ready
-                ));
+    fn controller_focus_wraps_around_the_visible_settings() {
+        let ctx = egui::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = Launcher::new(&cc, Some("preview.png".into()), true,
+            Rc::new(Cell::new(false)), false, Some(1.0)).unwrap();
+        for expanded in [false, true] {
+            app.advanced_open = expanded;
+            app.focus_targets.clear();
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.settings_ui(ui));
+            });
+            let first = app.focus_targets.first().unwrap().1;
+            let last = app.focus_targets.last().unwrap().1;
+            ctx.memory_mut(|mem| mem.request_focus(first));
+            app.move_controller_focus(&ctx, false);
+            assert!(ctx.memory(|mem| mem.has_focus(last)));
+            for (_, id) in &app.focus_targets {
+                app.move_controller_focus(&ctx, true);
+                assert!(ctx.memory(|mem| mem.has_focus(*id)));
             }
-
-            let ctx = egui::Context::default();
-            let mut actual = Vec::new();
-            let mut path = String::new();
-            let mut locale = String::new();
-            let mut width = 1024;
-            let mut height = 768;
-            let mut controller = false;
-            let _ = ctx.run(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        Vec2::new(900.0, 700.0),
-                    )),
-                    focused: true,
-                    ..Default::default()
-                },
-                |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
-                        for target in &expected {
-                            let response = match target {
-                                FocusTarget::AddAddress
-                                | FocusTarget::JoinAddress
-                                | FocusTarget::JoinBroker
-                                | FocusTarget::JoinIdentity
-                                | FocusTarget::JoinHandle
-                                | FocusTarget::LoginProfile
-                                | FocusTarget::ClientFolder => {
-                                    ui.add(egui::TextEdit::singleline(&mut path))
-                                }
-                                FocusTarget::LocaleFolder => {
-                                    ui.add(egui::TextEdit::singleline(&mut locale))
-                                }
-                                FocusTarget::WindowWidth => {
-                                    ui.add(egui::DragValue::new(&mut width))
-                                }
-                                FocusTarget::WindowHeight => {
-                                    ui.add(egui::DragValue::new(&mut height))
-                                }
-                                FocusTarget::ControllerToggle => {
-                                    ui.checkbox(&mut controller, "Controller navigation")
-                                }
-                                target => ui.add(egui::Button::new(format!("{target:?}"))),
-                            };
-                            actual.push((*target, response.id));
-                        }
-                    });
-                },
-            );
-            assert_eq!(
-                actual.iter().map(|(target, _)| *target).collect::<Vec<_>>(),
-                expected
-            );
-            let mut current = None;
-            for index in 0..actual.len() {
-                let next = next_focus_index(current, actual.len(), true).unwrap();
-                assert_eq!(next, index);
-                ctx.memory_mut(|memory| memory.request_focus(actual[next].1));
-                assert!(ctx.memory(|memory| memory.has_focus(actual[next].1)));
-                current = Some(next);
-            }
-            let previous = next_focus_index(Some(0), actual.len(), false).unwrap();
-            assert_eq!(actual[previous].0, *expected.last().unwrap());
         }
     }
 

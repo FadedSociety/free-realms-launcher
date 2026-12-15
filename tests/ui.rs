@@ -138,27 +138,27 @@ fn settings_render_fingerprint_copy_button_and_host_instruction() {
 }
 
 #[test]
-fn new_join_controls_and_conditional_cancel_are_in_focus_order() {
-    let ready = app::focus_order(true, 1, false, true);
-    for control in [
-        app::FocusTarget::JoinAddress,
-        app::FocusTarget::JoinBroker,
-        app::FocusTarget::JoinIdentity,
-        app::FocusTarget::JoinHandle,
-        app::FocusTarget::CreateKey,
-        app::FocusTarget::CopyPublicKey,
-    ] {
-        assert!(ready.contains(&control), "missing {control:?}");
+fn server_credentials_leave_the_focus_walk_until_advanced_is_open() {
+    use app::FocusTarget::*;
+    use eframe::egui;
+    let ctx = egui::Context::default();
+    let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+    let mut app = app::Launcher::new(&cc, Some("preview.png".into()), true,
+        Rc::new(Cell::new(false)), false, Some(1.0)).unwrap();
+    for advanced in [false, true] {
+        if advanced { app.load_join_preview(); }
+        app.focus_targets.clear();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.settings_ui(ui));
+        });
+        let order = app.focus_targets.iter().map(|(t, _)| *t).collect::<Vec<_>>();
+        assert!(order.contains(&Advanced) && order.contains(&ClientFolder));
+        for target in [JoinAddress, JoinBroker, JoinIdentity, JoinHandle, CreateKey, CopyPublicKey,
+            PatchUrl, PatchMirror, PatchPin, LocaleFolder] {
+            assert_eq!(order.contains(&target), advanced, "{target:?}");
+        }
+        assert!(!order.contains(&CancelPatch));
     }
-
-    let mut canary = ready.clone();
-    canary.retain(|target| *target != app::FocusTarget::CreateKey);
-    assert!(!app::focus_sequence_matches(&canary, true, 1, false, true));
-
-    let idle = app::focus_order(true, 1, false, false);
-    let patching = app::focus_order(true, 1, true, false);
-    assert!(!idle.contains(&app::FocusTarget::CancelPatch));
-    assert!(patching.contains(&app::FocusTarget::CancelPatch));
 }
 
 #[test]

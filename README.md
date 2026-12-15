@@ -12,7 +12,7 @@ play on your own PC or host a realm for your friends.
 1. Grab `osfr-launcher.exe` from the
    [latest release](https://github.com/FadedSociety/free-realms-launcher/releases/latest)
    and run it.
-2. Open **Settings** and press **Download the game**. Already have the Free Realms
+2. On the **Play** tab, press **Download Client**. Already have the Free Realms
    client? Choose the folder with `FreeRealms.exe` instead.
 3. Press **PLAY NOW!** Your first login makes your account. Want company? The
    **Host** tab sets up a realm for your friends, and the **Servers** tab lists
@@ -58,7 +58,7 @@ backdrop (see `assets/ui/README.md` for optional motion builds). Four orange vin
 hashes and slice boxes are listed in `assets/ui/README.md`; review captures and
 the readability audit are in `lab/reports/rust-launcher-w98/`.
 
-To join a friend's realm, open **Settings → Join a realm** and enter the game
+To join a friend's realm, open **Settings → Advanced settings → Join a realm** and enter the game
 address. Paste the 64-digit server identity the host sends, or press **Ask the
 realm for its identity**, then check the short fingerprint against the one the
 host sees. Pick an account handle and choose **Create my key**. The launcher
@@ -66,7 +66,7 @@ stores the private key and trusted profile in your Windows user profile, adds
 the realm to the list, and shows the public key. A realm hosted with **Host for
 friends** makes your account on your first PLAY; otherwise send that public key
 to the host for enrollment. It is safe to share; never send a private key.
-Return to **Realms** and choose the saved account beside PLAY.
+Return to **Play** and use **Change** to select the saved realm.
 
 The trusted server identity is the one you saved: pasted from the host, or
 fetched once and checked by its fingerprint. Login refuses any other identity.
@@ -89,7 +89,7 @@ The launcher keeps the command-line key tools for operator setup and recovery:
 public key. `--print-public-key` exports the public half for an existing local
 profile. These commands run before UI startup and return their output directly.
 The controller option controls this launcher window. It does not inject game
-input or start the existing in-game Python bridge. Settings are session-only.
+input or start the existing in-game Python bridge. Window size and controller navigation are saved automatically.
 
 PLAY also runs an asset responder on `127.0.0.1` for as long as the client
 runs, so keep the launcher open while you play. Without one the client exits
@@ -155,7 +155,7 @@ The game's own network traffic is not encrypted (the original client's protocol)
 
 ### No client yet?
 
-**Settings → Download the game** fetches the community's client files and every game file it has (about 4.5 GB)
+**Play → Download Client** fetches the community's client files and every game file it has (about 4.5 GB)
 into `client/` in `%LOCALAPPDATA%\FreeRealmsExpanded`. Since v0.3.20 both come from the project's Google Cloud
 bucket, a copy of the community download (`clientmanifest.xml`, the source the community launcher uses) and of the
 community asset host, which went offline in December 2026. The client files fall back to the community host when
@@ -163,7 +163,9 @@ the bucket cannot supply one. That manifest leaves out most game assets, so the 
 new `Assets_NNN.pack` files, and the game has them from its first start instead of streaming them in play.
 Files the host does not have are skipped; the game could not get those either.
 It checks every file against the manifest's XXH64 hash, resumes an interrupted download, and points the client
-folder setting there when done. Our releases never carry client files. If PLAY reports that DirectX is missing
+folder setting there when done. Use **Pause** and **Resume Download** to take a break. When the button changes to **Play Now!**, press it to start. Click either runner to make them jump.
+
+**Settings** keeps window size, controller navigation and the game folder up front. Open **Advanced settings** at the bottom for manual realm enrollment, language overlays, patch configuration and admin tools. Our releases never carry client files. If PLAY reports that DirectX is missing
 (`d3dx9_31.dll`), the link under the message opens Microsoft's DirectX End-User Runtime page.
 
 ### What the release contains
@@ -341,7 +343,7 @@ Settings applies to the selected realm. Set the existing client folder, the
 full HTTPS manifest URL, its trusted SHA-256 pin, and optionally a mirror
 manifest URL. Obtain the pin independently from the realm operator. Never use
 a hash supplied by the same untrusted download as the trust anchor. Pins,
-URLs and realm choices are session-only, like the existing launcher settings.
+Advanced patch URLs and realm choices apply to the current session.
 There is no default download host or bundled community-client distribution.
 
 Normal patch checks start automatically once the folder, URL and pin are set.
@@ -393,6 +395,7 @@ dependency or lockfile change; `getrandom` stays at 0.2.17. It also centres fiel
 text, increases panel inner padding, fits both standard compact pages, and
 replaces raw profile IDs with the saved-profile dropdown and Local login.
 
+`--test-download --screenshot <unused.png>` previews the client download without network or disk installation.
 `--test-patch-progress --screenshot <unused.png>` renders synthetic progress for
 visual review only. It cannot download, prepare or launch anything and is
 rejected without screenshot mode. Actual HTTP transfer/resume and the UI's

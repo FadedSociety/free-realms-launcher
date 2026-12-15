@@ -79,6 +79,12 @@ pixel thresholds. Vines use roots `[10,161]`, `[11,180]`, `[8,161]`,
 checks full reveal and the 0.3/0.8 growth states against the protected wordmark,
 starburst and other banner copy boxes.
 
+## Download companions
+
+`trail_runners.png` is hand-drawn pixel art adapted from the owner-supplied pixie and goblin
+references. Each row is eight 40 × 40 transparent frames facing right, feet aligned at the
+bottom. Pixie on top, goblin below. The launcher uses nearest-neighbor sampling.
+
 ## Play scenery
 
 One backdrop fills the entire window behind the tabs, news, and Play controls. For a private

@@ -48,7 +48,7 @@ impl Launcher {
                         theme::ButtonSkin::Standard,
                     );
                     if guide.clicked() {
-                        self.news_open = Some(guide_item());
+                        self.welcome_open = true;
                     }
                     // The intro line is what the guide explains; real news (errors, progress) still shows.
                     if self.message != INTRO {
@@ -243,7 +243,10 @@ impl Launcher {
             "realm_description": self.realm_description.trim(),
             "favorites": self.favorites,
             "directory_url": self.directory_url.trim(),
-            "hide_welcome": self.welcome_hidden,
+            "download_pending": self.download_pending,
+            "width": self.settings.width,
+            "height": self.settings.height,
+            "controller": self.controller_on,
         })
         .to_string()
     }
@@ -252,12 +255,21 @@ impl Launcher {
         if self.screenshot.is_some() {
             return;
         }
-        let Some(text) = Self::prefs_path().and_then(|p| std::fs::read_to_string(p).ok()) else {
-            return;
-        };
-        let Ok(prefs) = serde_json::from_str::<serde_json::Value>(&text) else {
-            return;
-        };
+        let prefs: serde_json::Value = Self::prefs_path()
+            .and_then(|path| std::fs::read(path).ok())
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        self.download_pending = prefs["download_pending"].as_bool().unwrap_or(false);
+        if let (Some(width), Some(height)) = (
+            prefs["width"].as_u64().and_then(|v| u32::try_from(v).ok()),
+            prefs["height"].as_u64().and_then(|v| u32::try_from(v).ok()),
+        ) {
+            let settings = LaunchSettings { width, height };
+            if settings.validate().is_ok() {
+                self.settings = settings;
+            }
+        }
+        self.controller_on = prefs["controller"].as_bool().unwrap_or(self.controller_on);
         let text_of = |key: &str| {
             prefs
                 .get(key)
@@ -269,7 +281,7 @@ impl Launcher {
         // v0.3.4: a moved launcher folder takes its own client/ when the saved one is gone.
         if let Some(beside) = self.launcher_dir.as_ref().map(|root| root.join("client")) {
             let beside = beside.display().to_string();
-            if !client_folder_ok(&self.client) && client_folder_ok(&beside) {
+            if !self.download_pending && !client_folder_ok(&self.client) && client_folder_ok(&beside) {
                 self.client = beside;
             }
         }
@@ -285,10 +297,6 @@ impl Launcher {
         self.realm_name = text_of("realm_name");
         self.realm_description = text_of("realm_description");
         self.directory_url = text_of("directory_url");
-        self.welcome_hidden = prefs
-            .get("hide_welcome")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
         self.favorites = prefs
             .get("favorites")
             .and_then(|v| v.as_array())
@@ -320,12 +328,12 @@ impl Launcher {
         if json == self.prefs_saved {
             return;
         }
-        self.prefs_saved = json.clone();
         if let Some(path) = Self::prefs_path() {
             let temporary = path.with_extension("json.tmp");
-            let _ = std::fs::write(&temporary, json)
+            let _ = std::fs::write(&temporary, &json)
                 .and_then(|()| std::fs::rename(&temporary, &path));
         }
+        self.prefs_saved = json;
     }
 
     fn news_cards(&mut self, ui: &mut egui::Ui) {
@@ -872,7 +880,7 @@ impl Launcher {
                     |ui| {
                         panel_title(ui, "Hello, Free Realmers!");
                         ui.add_space(8.0);
-                        let body_h = ui.available_height() - 50.0 - 34.0 - 20.0;
+                        let body_h = ui.available_height() - 68.0;
                         ui.scope(|ui| {
                             themed_scroll(ui);
                             egui::ScrollArea::vertical()
@@ -880,11 +888,6 @@ impl Launcher {
                                 .auto_shrink([false, false])
                                 .show(ui, |ui| notes_text(ui, WELCOME));
                         });
-                        ui.add_space(8.0);
-                        ui.checkbox(
-                            &mut self.welcome_hidden,
-                            RichText::new("Don't show this again").color(Color32::WHITE),
-                        );
                         ui.add_space(8.0);
                         ui.horizontal(|ui| {
                             let width = 190.0 + 150.0 + 150.0 + 2.0 * 12.0;
@@ -1002,7 +1005,7 @@ impl Launcher {
     }
 
     fn play_controls(&mut self, ui: &mut egui::Ui, scene: egui::Rect) {
-        let dock_w = (scene.width() * 0.62).clamp(260.0, 440.0);
+        let dock_w = (scene.width() * 0.77).clamp(320.0, 440.0).min(scene.width());
         let bottom = scene.bottom() - 26.0;
         let dock = egui::Rect::from_min_max(
             egui::pos2(scene.center().x - dock_w / 2.0, bottom - DOCK_H),
@@ -1012,10 +1015,70 @@ impl Launcher {
             egui::UiBuilder::new()
                 .max_rect(dock)
                 .layout(egui::Layout::top_down(egui::Align::Center)),
-            |ui| self.play_dock_v2(ui, dock_w),
+            |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                if self.client_job.is_some() || self.download_preview {
+                    self.download_dock(ui, dock_w);
+                } else if self.needs_client() && !self.patch_active() {
+                    self.install_controls(ui, dock_w);
+                } else {
+                    self.play_dock_v2(ui, dock_w);
+                }
+            },
         );
-        if self.realm_popup {
+        if self.realm_popup && self.client_job.is_none() && !self.needs_client() {
             self.realm_chooser(ui, scene);
+        }
+    }
+
+    fn install_controls(&mut self, ui: &mut egui::Ui, width: f32) {
+        let paused = self.download_pending;
+        ui.add_space(CHIP_H + GAP);
+        let label = if paused {
+            "RESUME DOWNLOAD"
+        } else {
+            "DOWNLOAD CLIENT"
+        };
+        let ready = self.launcher_dir.is_some()
+            && self.pending.is_none()
+            && self.pending_local.is_none()
+            && self.child.is_none()
+            && !self.play_after_server;
+        let button = theme::button(
+            ui,
+            &self.art,
+            label,
+            Vec2::new(width, PLAY_H),
+            ready,
+            theme::ButtonSkin::Play,
+        );
+        self.record_focus(FocusTarget::Play, &button);
+        if self.focus_play_on_start && !self.focus_play_requested {
+            button.request_focus();
+            self.focus_play_requested = true;
+        }
+        if button.clicked() {
+            self.start_client_download();
+        }
+        ui.add_space(GAP);
+        let hint = if paused {
+            "Already installed? Choose folder"
+        } else {
+            "About 4.5 GB   ·   Already installed?"
+        };
+        let choose = ui.add(
+            egui::Button::new(
+                RichText::new(hint)
+                    .font(theme::display(16.0))
+                    .color(Color32::WHITE),
+            )
+            .fill(Color32::from_rgb(13, 34, 56))
+            .corner_radius(16)
+            .min_size(Vec2::new(268.0, NEWS_H)),
+        );
+        self.record_focus(FocusTarget::ClientFolder, &choose);
+        if choose.clicked() {
+            self.settings_page = true;
         }
     }
 
@@ -1698,7 +1761,7 @@ Welcome back to the Realms! Free Realms Expanded brings the game back on your ow
 It's an early preview. Hundreds of quests, the combat jobs, battles, dungeons and minigames are in, and every update brings more. Some things are still rough, so you will find bugs.
 
 ### Get playing in three steps
-**1.** Head over to **Settings** and press **Download the game (about 4.5 GB)**. Already have the Free Realms client? Choose the folder with FreeRealms.exe instead.
+**1.** Press **Download Client** on the Play tab (about 4.5 GB). Already have the Free Realms client? Choose the folder with FreeRealms.exe instead.
 
 **2.** Come back to **Play** and press **PLAY NOW!** The first time, the launcher downloads the server and checks every file, so give it a few minutes. Your first login makes your account.
 
@@ -1712,7 +1775,7 @@ The **Get started** button at the bottom of the launcher has the full guide any 
 
 const GUIDE: &str = "\
 ## 1. Your game client
-Free Realms Expanded runs on your own copy of the original Free Realms client (version 1.910.1.530630). Open **Settings** and choose the folder with FreeRealms.exe, or press **Download the client** to fetch it from the community host into a client folder beside the launcher.
+Free Realms Expanded runs on your own copy of the original Free Realms client (version 1.910.1.530630). On **Play**, press **Download Client**. You can pause and resume the download. Already installed? Paste the folder containing FreeRealms.exe in **Settings**.
 
 ## 2. Play on this PC
 Press **Change** above PLAY NOW!, pick **Local realm** and press **PLAY NOW!**. The first time, the launcher downloads the server and checks every file before it starts. Your first login makes your account.
@@ -1819,6 +1882,61 @@ mod update_popup_tests {
         };
         frame(ctx, app, vec![egui::Event::PointerMoved(pos), button(true)]);
         frame(ctx, app, vec![button(false)])
+    }
+
+    #[test]
+    fn first_run_shows_download_then_resume_until_all_game_files_are_ready() {
+        let ctx = egui::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = Launcher::new(&cc, Some("preview.png".into()), false, Rc::new(Cell::new(false)), false, Some(1.0)).unwrap();
+        let folder = std::env::temp_dir().join(format!("grove-flow-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        app.launcher_dir = Some(folder.clone());
+        assert!(caption(&frame(&ctx, &mut app, vec![]), "DOWNLOAD CLIENT").is_some());
+        let enqueue = |app: &mut Launcher| {
+            let (tx, result) = mpsc::channel();
+            app.download_pending = true;
+            app.client_job = Some(ClientJob { folder: folder.clone(), cancel: Arc::default(), result, progress: Arc::default() });
+            tx
+        };
+        let tx = enqueue(&mut app);
+        let shown = frame(&ctx, &mut app, vec![]);
+        let pause = caption(&shown, "Pause").unwrap().center();
+        click(&ctx, &mut app, pause);
+        assert!(app.client_job.as_ref().unwrap().cancel.load(Ordering::Relaxed));
+        let finish = |tx: mpsc::Sender<ClientOutcome>, assets| {
+            tx.send(Ok((PatchReport::default(), assets))).unwrap();
+        };
+        finish(tx, Ok(PatchReport::default()));
+        app.poll_client();
+        assert!(caption(&frame(&ctx, &mut app, vec![]), "RESUME DOWNLOAD").is_some());
+        finish(enqueue(&mut app), Ok(PatchReport::default()));
+        app.poll_client();
+        assert!(app.needs_client());
+        std::fs::write(folder.join("FreeRealms.exe"), b"").unwrap();
+        finish(enqueue(&mut app), Err("offline".into()));
+        app.poll_client();
+        assert!(app.needs_client());
+        assert_eq!(app.message, "offline");
+        finish(enqueue(&mut app), Ok(PatchReport::default()));
+        app.poll_client();
+        assert!(caption(&frame(&ctx, &mut app, vec![]), "PLAY NOW!").is_some());
+        assert_eq!(Path::new(&app.client), folder);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn advanced_settings_toggle_opens_and_closes_the_actual_fields() {
+        let ctx = egui::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = Launcher::new(&cc, Some("preview.png".into()), true, Rc::new(Cell::new(false)), false, Some(1.0)).unwrap();
+        for (expanded, label) in [(false, "+   Advanced settings"), (true, "−   Advanced settings")] {
+            let view = frame(&ctx, &mut app, vec![]);
+            assert_eq!(app.advanced_open, expanded);
+            let button = caption(&view, label).expect("disclosure must be visible");
+            click(&ctx, &mut app, button.center());
+        }
+        assert!(!app.advanced_open);
     }
 
     #[test]
