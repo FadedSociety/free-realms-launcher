@@ -453,14 +453,12 @@ size and hashes: `lab/references/asset-cache/cache-index.json` and
 | `Resources/CharacterCreateCustomizationFaceType.txt` | The original table minus 4 extra face rows. |
 | `custom/sg_dressing_room.gzne`, `custom/sg_dressing_room_{0,4,8}_{0,4,8}.gcnk` and `.gck2` (19 files) | Community-made creator scene. Not original assets: they do not match the original manifest rows. |
 
-**Licence: not stated.** The Launcher's AGPL-3.0 covers its code, not these
-files, and the three tables derive from the original client's own. Lead
-decision (2026-10-22): private realms (friends over a VPN, the Playtest Host
-Runbook setup) may serve the overlay. These are the same files every
-community-launcher user downloads publicly from opensourcefreerealms.com, so
-pinned redistribution to invited friends follows the project's direction to use
-community renditions of original content. A public release still waits until
-the licence is clear.
+**Overlay licence: not established.** The launcher's licence does not cover these
+files. The table formats are the game's; the starting sets and scene come from
+the community download. Public availability and matching checksums do not
+establish permission to mirror, bundle or redistribute them. The full client
+download separately includes `custom/characterCreateType.gfx` and
+`custom/characterSelectV2.gfx`; those movies are not part of the 22-file overlay.
 
 **Local play (2026-10-28).** The launcher does not ship these files either: before it starts the
 local realm it downloads any of the 22 the player's client copy lacks from the project bucket's copy of
@@ -512,5 +510,9 @@ are never changed.
 
 ## Licence
 
-GNU Affero General Public License v3 or later (`LICENSE`), like the Free Realms Expanded server, since 2026-10-29
-(it was MIT OR Apache-2.0 before). Anything built from this launcher must stay open under the same licence.
+The project's launcher code is licensed under the [GNU AGPL v3 or later](LICENSE)
+since 2026-10-29 (previously MIT OR Apache-2.0). See [dependencies and artwork](DEPENDENCIES.md)
+and [historical overlay credits](assets/gm/CREDITS.md) for separate terms.
+For release builds, use the [source tag](https://github.com/FadedSociety/free-realms-launcher/tags)
+matching the launcher version. Distributors of modified binaries must provide
+the corresponding source for their own builds under the applicable terms.
