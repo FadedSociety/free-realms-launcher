@@ -477,6 +477,7 @@ fn login_profile(
 pub(crate) enum FocusTarget {
     RealmsTab,
     SettingsTab,
+    Admin,
     RealmRow(usize),
     AddAddress,
     AddRealm,
@@ -641,6 +642,7 @@ pub(crate) struct Launcher {
     /// L070: the last PLAY stopped on a missing DirectX runtime; the installer link shows.
     directx_missing: bool,
     client_job: Option<ClientJob>,
+    /// Only the launcher's managed client/ is unfinished, regardless of the selected folder.
     download_pending: bool,
     download_preview: bool,
     admin_page: bool,
@@ -1216,7 +1218,18 @@ impl Launcher {
     }
 
     fn needs_client(&self) -> bool {
-        self.download_pending || !client_folder_ok(&self.client)
+        if !client_folder_ok(&self.client) {
+            return true;
+        }
+        self.download_pending && self.launcher_dir.as_ref().is_some_and(|root| {
+            let selected = Path::new(self.client.trim());
+            let managed = root.join("client");
+            // A different spelling or a junction to the unfinished folder isn't another install.
+            selected == managed || matches!(
+                (selected.canonicalize(), managed.canonicalize()),
+                (Ok(a), Ok(b)) if a == b
+            )
+        })
     }
 
     fn patch_selection(&self) -> PatchSelection {
@@ -1290,7 +1303,7 @@ impl Launcher {
             || self.patch_job.is_some()
             || self.client_job.is_some()
             || self.pending_local.is_some()
-            || self.download_pending
+            || (self.download_pending && self.needs_client())
             || self.pending.is_some()
             || self.child.is_some()
         {
@@ -1363,7 +1376,6 @@ impl Launcher {
         }
         let selection = self.patch_selection();
         if self.patch_job.is_none()
-            && !self.download_pending
             && !selection.0.is_empty()
             && !selection.2.manifest_url.is_empty()
             && selection.2.manifest_sha256.len() == 64
@@ -1737,9 +1749,6 @@ impl Launcher {
                 32768,
             );
             self.record_focus(FocusTarget::ClientFolder, &client);
-            if client.changed() && client_folder_ok(&self.client) {
-                self.download_pending = false;
-            }
             if self.client.trim().is_empty() {
                 if !compact {
                     ui.small("For a new install, choose Download Client on the Play tab.");
@@ -2534,12 +2543,21 @@ mod tests {
         .unwrap();
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
-        app.client = folder.to_string_lossy().into_owned();
+        let managed = folder.join("client");
+        std::fs::create_dir_all(&managed).unwrap();
+        std::fs::write(managed.join("FreeRealms.exe"), b"").unwrap();
+        std::fs::write(folder.join("FreeRealms.exe"), b"").unwrap();
+        app.launcher_dir = Some(folder.clone());
+        app.download_pending = true;
+        app.client = managed.to_string_lossy().into_owned();
         app.servers[0].patch = PatchSource {
             manifest_url: format!("http://{}/manifest.json", listener.local_addr().unwrap()),
             manifest_sha256: patch::sha256(&manifest).unwrap(),
             mirror_url: None,
         };
+        app.poll_patch();
+        assert!(app.patch_job.is_none(), "do not patch a partial managed install");
+        app.client = folder.to_string_lossy().into_owned();
         let server = std::thread::spawn(move || {
             let deadline = Instant::now() + Duration::from_secs(10);
             let mut count = 0;

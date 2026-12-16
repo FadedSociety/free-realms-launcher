@@ -52,8 +52,10 @@ starts its local `FreeRealms.exe`. Choose that copy and an optional locale pair
 in Settings. A realm's pinned patch manifest can install or repair files in that
 copy. It never executes a batch file or runs Python.
 
-The woodland controls and lettering are drawn in `assets/ui/woodland.svg`. The bundled still
-and optional private flyovers use the same full-window layout. Click the logo on Play to let
+The woodland controls and lettering are drawn in `assets/ui/woodland.svg`. The signed v0.3.21
+launcher includes the Sacred Grove flyover. To reproduce its background, download `Sacred-Grove.mjpg`
+from that release and set `LAUNCHER_FLIGHT` to its absolute path before building. Without that file
+the default build uses the illustrated landscape. Click the logo on Play to let
 the runners out, or click the sky for fireflies.
 
 **Admin** beside **Get started** opens staff tools inside the launcher. Start a local realm,

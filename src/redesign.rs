@@ -54,6 +54,7 @@ impl Launcher {
                         ui, &self.art, if self.admin_page { "Back to Play" } else { "Admin" },
                         Vec2::new(140.0, 44.0), true, theme::ButtonSkin::Standard,
                     );
+                    self.record_focus(FocusTarget::Admin, &staff);
                     if staff.clicked() {
                         self.admin_page = !self.admin_page;
                         self.settings_page = false;
@@ -285,6 +286,10 @@ impl Launcher {
             .and_then(|path| std::fs::read(path).ok())
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
+        self.apply_prefs(&prefs);
+    }
+
+    fn apply_prefs(&mut self, prefs: &serde_json::Value) {
         self.download_pending = prefs["download_pending"].as_bool().unwrap_or(false);
         if let (Some(width), Some(height)) = (
             prefs["width"].as_u64().and_then(|v| u32::try_from(v).ok()),
@@ -930,6 +935,7 @@ impl Launcher {
                                 .clicked()
                             };
                             if button(ui, &self.art, "Go to Settings", 190.0) {
+                                self.admin_page = false;
                                 self.settings_page = true;
                                 self.host_page = false;
                                 self.servers_page = false;
@@ -1554,7 +1560,7 @@ impl Launcher {
             .is_some_and(|root| LocalSettings::packaged(root).missing().is_empty());
         let ip = self.host_public.trim().to_owned();
         let ip_ok = ip.parse::<std::net::IpAddr>().is_ok();
-        let client_ok = client_folder_ok(&self.client);
+        let client_ok = !self.needs_client();
         // Each row: passed, what it checks, and what it found (or what to do).
         let rows = [
             (
@@ -1991,6 +1997,46 @@ mod update_popup_tests {
     }
 
     #[test]
+    fn pending_repair_keeps_the_external_client_playable_after_pause_failure_and_reload() {
+        let ctx = egui::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = Launcher::new(&cc, Some("preview.png".into()), false, Rc::new(Cell::new(false)), false, Some(1.0)).unwrap();
+        let root = std::env::temp_dir().join(format!("grove-repair-{}", std::process::id()));
+        let managed = root.join("client");
+        let external = root.join("external");
+        for folder in [&managed, &external] {
+            std::fs::create_dir_all(folder).unwrap();
+            std::fs::write(folder.join("FreeRealms.exe"), b"").unwrap();
+        }
+        app.launcher_dir = Some(root.clone());
+        app.client = external.to_string_lossy().into_owned();
+        for paused in [true, false] {
+            let (tx, result) = mpsc::channel();
+            app.download_pending = true;
+            app.client_job = Some(ClientJob {
+                folder: managed.clone(),
+                cancel: Arc::new(AtomicBool::new(paused)),
+                result,
+                progress: Arc::default(),
+            });
+            tx.send(Err("offline".into())).unwrap();
+            app.poll_client();
+            assert!(caption(&frame(&ctx, &mut app, vec![]), "PLAY NOW!").is_some());
+        }
+        let saved = serde_json::from_str(&app.prefs_json()).unwrap();
+        app.client.clear();
+        app.download_pending = false;
+        app.apply_prefs(&saved);
+        assert_eq!(Path::new(&app.client), external);
+        assert!(!app.needs_client());
+        for path in [managed, external.join("..").join("client"), root.join("missing")] {
+            app.client = path.to_string_lossy().into_owned();
+            assert!(caption(&frame(&ctx, &mut app, vec![]), "RESUME DOWNLOAD").is_some());
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn compact_play_logo_and_sky_run_the_surprises_without_activating_the_dock() {
         let ctx = egui::Context::default();
         let cc = eframe::CreationContext::_new_kittest(ctx.clone());
@@ -2022,6 +2068,31 @@ mod update_popup_tests {
         assert!(caption(&staff, "Connect").is_none());
         click(&ctx, &mut app, caption(&staff, "Back to Play").unwrap().center());
         assert!(caption(&frame(&ctx, &mut app, vec![]), "DOWNLOAD CLIENT").is_some());
+    }
+
+    #[test]
+    fn controller_can_open_admin_and_the_guide_can_leave_it_for_settings() {
+        let ctx = egui::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = Launcher::new(&cc, Some("preview.png".into()), false, Rc::new(Cell::new(false)), false, Some(1.0)).unwrap();
+        frame(&ctx, &mut app, vec![]);
+        app.focus_target(&ctx, FocusTarget::Play);
+        let admin = app.focus_targets.iter().find(|(t, _)| *t == FocusTarget::Admin).unwrap().1;
+        for _ in 0..app.focus_targets.len() {
+            app.move_controller_focus(&ctx, false);
+            if ctx.memory(|m| m.has_focus(admin)) { break; }
+        }
+        let staff = frame(&ctx, &mut app, vec![egui::Event::Key {
+            key: egui::Key::Space, physical_key: None, pressed: true, repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        assert!(caption(&staff, "Start your local realm").is_some());
+        click(&ctx, &mut app, caption(&staff, "Get started").unwrap().center());
+        let welcome = frame(&ctx, &mut app, vec![]);
+        click(&ctx, &mut app, caption(&welcome, "Go to Settings").unwrap().center());
+        let settings = frame(&ctx, &mut app, vec![]);
+        assert!(caption(&settings, "Window size").is_some());
+        assert!(!app.welcome_open && !app.admin_page);
     }
 
     #[test]

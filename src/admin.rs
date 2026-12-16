@@ -125,6 +125,19 @@ impl Search {
     }
 }
 
+const WARNING_SCOPE: &str = "Warnings go to any online character on this account, even if the \
+    selected character is offline. If nobody is online, the warning is only recorded.";
+
+fn warning_delivery(row: &Value) -> Option<&'static str> {
+    row["after"]["delivered"].as_bool().map(|delivered| {
+        if delivered {
+            "Warning delivered to an online character on this account."
+        } else {
+            "Warning recorded only. No active session on this account received it."
+        }
+    })
+}
+
 struct Write {
     path: String,
     body: Value,
@@ -141,11 +154,9 @@ impl Write {
             "/announce" => response["delivered"].as_u64()
                 .map(|n| format!("Announcement sent to {n} online players."))
                 .ok_or_else(|| "The realm did not confirm delivery.".into()),
-            _ if self.body["op"] == "warn" => match response["row"]["after"]["delivered"].as_bool() {
-                Some(true) => Ok(format!("{}: warning delivered.", self.title)),
-                Some(false) => Ok(format!("{}: recorded only. No active session received the warning.", self.title)),
-                None => Err("The realm did not confirm the warning.".into()),
-            },
+            _ if self.body["op"] == "warn" => warning_delivery(&response["row"])
+                .map(|delivery| format!("{}: {delivery}", self.title))
+                .ok_or_else(|| "The realm did not confirm the warning.".into()),
             _ if response["undo"].is_string() || response["op"].is_string() => Ok(format!("{}: done.", self.title)),
             _ => Err("The realm did not confirm this change.".into()),
         }
@@ -570,8 +581,8 @@ impl Panel {
         ui.add(egui::TextEdit::singleline(&mut self.reason)
             .hint_text(if warn { "Warning shown to player" } else { "Reason (optional)" })
             .char_limit(500).desired_width(f32::INFINITY));
-        if warn && !p.online {
-            ui.colored_label(SOFT, "Offline: the warning is recorded, not delivered.");
+        if warn {
+            ui.colored_label(SOFT, WARNING_SCOPE);
         }
         let reason = self.reason.trim();
         let valid = (!warn || !reason.is_empty()) && !reason.chars().any(char::is_control);
@@ -743,6 +754,9 @@ impl Panel {
                         }
                     }
                 });
+                if action == "warn" && let Some(delivery) = warning_delivery(row) {
+                    ui.label(delivery);
+                }
                 for detail in [summary, text(&row["reason"]), text(&after["text"])] {
                     if !detail.is_empty() { ui.label(detail); }
                 }
@@ -756,6 +770,9 @@ impl Panel {
         heading(ui, "Review change", 22.0);
         ui.strong(&change.title);
         ui.label(&change.detail);
+        if change.body["op"] == "warn" {
+            ui.colored_label(SOFT, WARNING_SCOPE);
+        }
         ui.colored_label(SOFT, "This action will be recorded in staff history.");
         ui.add_space(8.0);
         ui.horizontal(|ui| {
@@ -821,4 +838,20 @@ fn text(value: &Value) -> &str {
 
 fn scroll(ui: &mut Ui, id: &'static str, draw: impl FnOnce(&mut Ui)) {
     egui::ScrollArea::vertical().id_salt(id).auto_shrink([false, false]).show(ui, draw);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn warning_delivery_uses_the_account_result_not_character_presence() {
+        let mut row = json!({"target": {"online": false}, "after": {"delivered": true}});
+        let sent = warning_delivery(&row).unwrap();
+        assert!(sent.contains("delivered") && sent.contains("account"));
+        row["after"]["delivered"] = json!(false);
+        assert!(warning_delivery(&row).unwrap().contains("recorded only"));
+        row["after"] = json!({});
+        assert_eq!(warning_delivery(&row), None);
+    }
 }
