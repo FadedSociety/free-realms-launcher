@@ -20,7 +20,7 @@
 //! - Names compare case-insensitively; a `.z` row is stored raw under the name without `.z`.
 use crate::{
     Result,
-    gm_tools::crc32,
+    assets::crc32,
     patch::{self, PatchReport, Progress, Url},
 };
 use std::{

@@ -1,6 +1,6 @@
 use super::{
     LaunchPlan, LaunchSettings, LocalLoginStub, LoginProvider, SessionToken, directx_missing,
-    validate_endpoint,
+    gm_tools, validate_endpoint, welcome,
 };
 use std::{
     fs,
@@ -48,6 +48,99 @@ impl Drop for Scratch {
         assert!(target.starts_with(root.join(".test-data")));
         fs::remove_dir_all(target).unwrap();
     }
+}
+
+#[test]
+fn welcome_installs_once_and_preserves_unrecognized_art_even_at_the_known_sizes() {
+    let scratch = Scratch::new();
+    let root = scratch.0.canonicalize().unwrap();
+    let path = root.join("custom/whats_new_newitems_ad.dds");
+    let icon = root.join("custom/icon_title_osfr_32.dds");
+    welcome::install(&root, &root).unwrap();
+    let bytes = fs::read(&path).unwrap();
+    assert_eq!(&bytes[..4], b"DDS ");
+    assert_eq!(&bytes[12..20], &[0, 2, 0, 0, 0, 2, 0, 0]);
+    assert_eq!(bytes.len(), 128 + 512 * 512 * 4);
+    welcome::install(&root, &root).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    fs::write(&path, vec![7; 174_904]).unwrap();
+    fs::write(&icon, [8; 1520]).unwrap();
+    welcome::install(&root, &root).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), vec![7; 174_904]);
+    assert_eq!(fs::read(&icon).unwrap(), [8; 1520]);
+    assert!(!root.join("welcome.previous").exists());
+    assert!(!root.join("title.previous").exists());
+}
+
+#[test]
+#[ignore = "needs an unmodified community client as a read-only fixture"]
+fn upgrade_preserves_the_original_art_and_adds_wheel_text_without_the_overlay() {
+    let fixture = PathBuf::from(std::env::var_os("OSFR_UPGRADE_FIXTURE").unwrap());
+    let scratch = Scratch::new();
+    let root = &scratch.0;
+    fs::create_dir(root.join("custom")).unwrap();
+    let banner = "custom/whats_new_newitems_ad.dds";
+    let icon = "custom/icon_title_osfr_32.dds";
+    for file in [banner, icon, "locale/en_us_data.dat", "locale/en_us_data.dir"] {
+        fs::copy(fixture.join(file), root.join(file)).unwrap();
+    }
+    let plan = LaunchPlan::build(
+        root, "127.0.0.1:20042", None, LaunchSettings { width: 1280, height: 720 },
+        &mut LocalLoginStub,
+    ).unwrap();
+    let backup = plan.apply().unwrap();
+    for (file, name) in [(banner, "welcome.previous"), (icon, "title.previous")] {
+        assert_eq!(fs::read(backup.join(name)).unwrap(), fs::read(fixture.join(file)).unwrap());
+    }
+    assert!(!root.join(icon).exists());
+    let art = fs::read(root.join(banner)).unwrap();
+    let png = image::load_from_memory(include_bytes!("../assets/ui/welcome.png")).unwrap().into_rgba8();
+    assert_eq!(art.len(), png.len() + 128);
+    for (dds, rgba) in art[128..].chunks_exact(4).zip(png.pixels()) {
+        assert_eq!(dds, [rgba[2], rgba[1], rgba[0], rgba[3]]);
+    }
+    assert_eq!(gm_tools::add_wheel_labels(root).unwrap(), 16);
+    assert_eq!(gm_tools::add_wheel_labels(root).unwrap(), 0);
+    assert!(!gm_tools::installed(root));
+    let locale = fs::read_to_string(root.join("locale/en_us_data.dat")).unwrap();
+    assert!(locale.contains("2830477292\tugdt\tModerator\r\n"));
+}
+
+#[test]
+fn legacy_removal_rejects_a_reused_pack_and_restores_only_the_overlay() {
+    let scratch = Scratch::new();
+    let root = &scratch.0;
+    let pack = root.join("Assets_007.pack");
+    let marker = root.join("frx_gm_tools.txt");
+    let manifest = root.join("Assets_manifest.txt");
+    let ui = root.join("UI/UiModules/Main");
+    fs::create_dir_all(&ui).unwrap();
+    fs::write(ui.join("wndChatLog.xml"), "frxChatWindowCtrl.swf").unwrap();
+    fs::write(ui.join("wndChatLog.xml.frx-backup"), "stock").unwrap();
+    fs::write(ui.join("wndGameDock.xml"), "player mod").unwrap();
+    fs::write(&manifest, "a,1,2\r\nfrxGameDock.gfx,9,9\r\nfrxChatWindowCtrl.lst.z,4,2\r\nb,3,4").unwrap();
+    fs::write(&marker, "Assets_007.pack").unwrap();
+    fs::write(&pack, [9; 8192]).unwrap();
+    assert!(gm_tools::remove(root).is_err());
+    assert_eq!(fs::read(&pack).unwrap(), vec![9; 8192]);
+    assert!(gm_tools::installed(root));
+    let mut data = 4_u64.to_be_bytes().to_vec();
+    for stem in ["frxChatWindowCtrl", "frxGameDock"] {
+        for suffix in ["gfx", "lst"] {
+            let file = format!("{stem}.{suffix}");
+            data.extend((file.len() as u32).to_be_bytes());
+            data.extend(file.as_bytes());
+            data.extend([0; 12]);
+        }
+    }
+    data.resize(8192, 0);
+    fs::write(&pack, data).unwrap();
+    gm_tools::remove(root).unwrap();
+    assert!(!gm_tools::installed(root));
+    assert!(!pack.exists());
+    assert_eq!(fs::read_to_string(ui.join("wndChatLog.xml")).unwrap(), "stock");
+    assert_eq!(fs::read_to_string(ui.join("wndGameDock.xml")).unwrap(), "player mod");
+    assert_eq!(fs::read_to_string(manifest).unwrap(), "a,1,2\r\nb,3,4");
 }
 
 #[test]
@@ -711,7 +804,7 @@ fn a_community_client_streams_its_world_from_the_community_asset_server() {
 
 /// A81 (2026-12-02): the community host answered 522, and a client streaming straight from it
 /// quit at start (exit 27, "Failed to receive the manifest crc file"). A community client with its
-/// own manifest goes through the Responder even without the fill pack or GM tools, and the
+/// own manifest goes through the Responder even without the fill pack, and the
 /// Responder answers `manifest.crc` itself, so the game starts while the host is down.
 #[test]
 fn a_community_client_with_a_manifest_starts_without_the_community_host() {
@@ -749,7 +842,7 @@ fn a_community_client_with_a_manifest_starts_without_the_community_host() {
 }
 
 /// 0.3.13 (owner 2026-11-12: Brawler kept the Adventurer outfit; Blackspore never finished
-/// loading): a community client with the fill pack or GM tools goes through the asset responder,
+/// loading): a community client with its own manifest goes through the asset responder,
 /// which fetches every asset the client holds no copy of from the CDN. The launcher's URL rules
 /// refuse plain http to anything but loopback, so the passthrough must be the https form; the
 /// client's own http form made every such asset a 404.

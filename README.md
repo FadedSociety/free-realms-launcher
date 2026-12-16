@@ -486,6 +486,19 @@ operand from `_id` to `_name` and writes the result to `custom/characterSelectV2
 (`src/character_select.rs`). No client file is shipped; an existing file there, or
 a different client's movie, is left alone.
 
+## Welcome artwork and legacy overlays
+
+Download and Repair skip the community title icon and What's New graphic.
+On Play the launcher uses our castle-and-balloon artwork (`assets/ui/welcome.png`)
+for the What's New panel and keeps the Shop button. Only known community copies
+are replaced or retired; the launch backup holds `welcome.previous` and
+`title.previous`. Other custom artwork is left alone.
+
+Use **Admin** to manage a local realm. The launcher no longer ships the optional
+Flash panel or the GM and Redeem Code hub buttons. If an earlier launcher installed
+them, close the game and choose **Remove legacy GM overlay** in advanced settings.
+**Add admin wheel labels** only adds missing text for the separate player menu.
+
 ## Text the stock locale lacks
 
 Some server text has no row in the stock locale; the opening's reconstructed

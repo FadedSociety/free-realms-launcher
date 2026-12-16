@@ -52,7 +52,7 @@ impl Responder {
         Self::start_with_upstream(root, None)
     }
 
-    /// GM tools: assets missing from `indirect-assets/` come from `upstream` (the community host
+    /// Assets missing from `indirect-assets/` come from `upstream` (the community host
     /// a streaming client would otherwise ask directly), byte for byte.
     pub fn start_with_upstream(root: &Path, upstream: Option<&str>) -> Result<Self> {
         let upstream: Option<Arc<str>> = upstream.map(|u| u.trim_end_matches('/').into());

@@ -1811,26 +1811,24 @@ impl Launcher {
                 self.settings_page = false;
             }
         }
-        // GM tools (owner 2026-10-31): the in-game GM panel and the GM Tools / Redeem Code hub trees,
-        // built from this client's own UI movies.
         if !self.needs_client() {
-            let folder = PathBuf::from(self.client.trim());
-            let installed = osfr_launcher::gm_tools::installed(&folder);
-            ui.horizontal(|ui| {
-                let idle = self.screenshot.is_none() && self.child.is_none() && self.client_job.is_none() && !self.patch_active();
-                let label = if installed { "Remove GM tools" } else { "Install GM tools" };
-                if ui.add_enabled(idle, egui::Button::new(label)).clicked() {
-                    self.message = match if installed {
-                        osfr_launcher::gm_tools::remove(&folder)
-                    } else {
-                        osfr_launcher::gm_tools::install(&folder)
-                    } {
-                        Ok(()) if installed => "GM tools removed from this client.".into(),
-                        Ok(()) => "GM tools installed: the GM Tools and Redeem Code trees are on the hub in game.".into(),
+            let folder = Path::new(self.client.trim());
+            let idle = self.screenshot.is_none() && self.child.is_none() && self.client_job.is_none()
+                && !self.patch_active() && self.pending.is_none() && self.pending_local.is_none();
+            ui.add_enabled_ui(idle, |ui| {
+                if osfr_launcher::gm_tools::installed(folder) && ui.button("Remove legacy GM overlay").clicked() {
+                    self.message = match osfr_launcher::gm_tools::remove(folder) {
+                        Ok(()) => "Legacy GM overlay removed.".into(),
                         Err(error) => error,
                     };
                 }
-                ui.small("The in-game GM panel (for admins and testers) and the Redeem Code tree.");
+                if ui.button("Add admin wheel labels").clicked() {
+                    self.message = match osfr_launcher::gm_tools::add_wheel_labels(folder) {
+                        Ok(0) => "Admin wheel labels are already installed.".into(),
+                        Ok(_) => "Admin wheel labels added.".into(),
+                        Err(error) => error,
+                    };
+                }
             });
         }
         ui.add_space(8.0);

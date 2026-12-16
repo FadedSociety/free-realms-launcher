@@ -1,7 +1,7 @@
 //! Game files the community host lacks, from our own bucket (owner 2026-11-05). They are one
 //! read-only asset pack, pinned here by hash, plus the manifest rows for its converted files; the
 //! rest of the pack answers rows the manifest already has. The rows change the manifest's crc, so
-//! the client gets it from the local Responder, as with the GM tools.
+//! the client gets it from the local Responder.
 use crate::{
     Result,
     patch::{self, Url},

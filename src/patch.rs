@@ -692,6 +692,8 @@ pub(crate) fn client_manifest(xml: &str) -> Result<Vec<Entry>> {
         return Err(bad());
     }
     check(&files, &CLIENT_LIMITS)?;
+    // Validate the whole manifest first, including duplicates and unsafe paths.
+    files.retain(|entry| !crate::welcome::is_override(&entry.path));
     Ok(files)
 }
 
@@ -1377,6 +1379,19 @@ mod tests {
                 assert!(files.iter().any(|f| f.path == name), "{manifest}: {name}");
             }
         }
+    }
+
+    #[test]
+    fn client_download_and_repair_skip_only_the_two_loose_overrides() {
+        let xml = r#"<ClientManifest><Folder name="Custom">
+            <File name="WHATS_NEW_NEWITEMS_AD.dds" size="174904" hash="1" />
+            <File name="icon_title_osfr_32.dds" size="1520" hash="2" />
+            <File name="sg_dressing_room.gzne" size="600" hash="3" />
+            </Folder><File name="whats_new_newitems_ad.dds" size="800" hash="4" />
+            </ClientManifest>"#;
+        let files = client_manifest(xml).unwrap();
+        let paths: Vec<_> = files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(paths, ["Custom/sg_dressing_room.gzne", "whats_new_newitems_ad.dds"]);
     }
 
     /// L070: nested folders make the paths; unsafe names, broken nesting and stray tags refuse

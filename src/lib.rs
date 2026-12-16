@@ -12,6 +12,7 @@ pub mod gm_tools;
 pub mod local;
 pub mod patch;
 pub mod release;
+mod welcome;
 
 /// Handle enrolment commands before opening the UI. `None` leaves ordinary UI
 /// arguments to the caller. The only successful output is a public key (hex).
@@ -524,14 +525,11 @@ impl LaunchPlan {
                 .to_ascii_lowercase()
                 .starts_with("indirectserveraddress=file://")
         });
-        // GM tools add rows to the client's own manifest, so the client must get that manifest's crc:
-        // it goes through the Responder, which fetches everything it does not hold from the
-        // community host.
         // 0.3.13: the passthrough fetches over https. The launcher's URL rules refuse plain http
         // to anything but loopback, so `COMMUNITY_ASSETS_URL` (the client's own http form) made
         // every asset the client held no copy of a 404: Brawler's outfit, Blackspore's terrain.
         // A81 (2026-12-02): every community client with its own manifest goes through the
-        // Responder, not only one with the fill pack or GM tools. The Responder answers
+        // Responder, not only one with the fill pack. The Responder answers
         // `manifest.crc` from that manifest, so the game starts while the community host is down
         // (its 522 ended every direct start with exit code 27, "Failed to receive the manifest crc
         // file"). The full install writes the manifest; only a client without one streams direct.
@@ -712,6 +710,10 @@ impl LaunchPlan {
                     "Preparation and rollback failed. Restore .friend-launcher-backups before playing.".into()
                 });
             }
+        }
+        // An artwork failure must not undo a successful client preparation.
+        if let Err(error) = welcome::install(&self.root, &self.backup) {
+            log::warn!("Welcome artwork: {error}");
         }
         Ok(self.backup.clone())
     }
