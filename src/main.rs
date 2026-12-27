@@ -236,6 +236,10 @@ const LOCAL_PROFILE: &str = "local-realm";
 /// the game still starts.
 fn extra_files(client: &std::path::Path) {
     let stop = std::sync::atomic::AtomicBool::new(false);
+    // The paired pack is checked before local enrollment, never overlaid by v5.
+    if osfr_launcher::fill::PLAYTEST_PACK.is_some() {
+        return;
+    }
     if let Err(error) = osfr_launcher::fill::install(client, &stop) {
         log::warn!("extra game files: {error}");
     }
@@ -290,6 +294,9 @@ fn start_local(
     locale: Option<&Path>,
     settings: LaunchSettings,
 ) -> Result<(Child, Option<Responder>, LocalRealm), String> {
+    if osfr_launcher::fill::PLAYTEST_PACK.is_some() {
+        osfr_launcher::fill::install(client, &AtomicBool::new(false))?;
+    }
     let realm_dir = auth::ensure_profile_directory(LOCAL_PROFILE)
         .map_err(auth_error_message)?
         .join("realm");
@@ -391,12 +398,19 @@ pub(crate) fn register_joined_profile(
         profiles.push((profile.id.clone(), profile.display_name.clone()));
         profiles.sort_by(|a, b| a.1.cmp(&b.1));
     }
-    servers.push(Server {
+    let enrolled = Server {
         name: format!("Realm ({})", short_fingerprint(&profile.server_identity)),
         address: joined.address.clone(),
         profile_id: profile.id.clone(),
         patch: PatchSource::default(),
-    });
+    };
+    // Only replace a bare remote entry after enrollment succeeded. Slot zero
+    // is the launcher's own realm, even if a join uses its loopback address.
+    if let Some(index) = bare_remote(servers, &joined.address) {
+        servers[index] = enrolled;
+        return index;
+    }
+    servers.push(enrolled);
     servers.len() - 1
 }
 
@@ -410,6 +424,12 @@ pub(crate) fn profile_label<'a>(id: &str, profiles: &'a [(String, String)]) -> &
 
 pub(crate) fn copy_public_key(public_key: &str, copy: impl FnOnce(String)) {
     copy(public_key.to_owned());
+}
+
+fn bare_remote(servers: &[Server], address: &str) -> Option<usize> {
+    servers.iter().enumerate().skip(1)
+        .find(|(_, server)| server.profile_id.is_empty() && server.address == address)
+        .map(|(index, _)| index)
 }
 
 fn next_profile_id(profiles: &[(String, String)]) -> String {
@@ -476,8 +496,12 @@ fn login_profile(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FocusTarget {
     RealmsTab,
+    HostTab,
+    ServersTab,
     SettingsTab,
+    Guide,
     Admin,
+    ChangeRealm,
     RealmRow(usize),
     AddAddress,
     AddRealm,
@@ -769,7 +793,7 @@ impl Launcher {
             let _ = tx.send(release::fetch_news(8).unwrap_or_default());
             news_ctx.request_repaint();
         });
-        if self.screenshot.is_none() {
+        if self.screenshot.is_none() && osfr_launcher::fill::PLAYTEST_PACK.is_none() {
             let (tx, rx) = mpsc::channel();
             self.launcher_update_rx = Some(rx);
             let ctx = ctx.clone();
@@ -787,17 +811,22 @@ impl Launcher {
         }
     }
 
+    fn public_host_ip(&self) -> Option<std::net::IpAddr> {
+        self.host_public.trim().parse::<std::net::IpAddr>().ok()
+            .filter(|ip| !ip.is_unspecified() && !ip.is_loopback() && !ip.is_multicast())
+    }
+
+    fn launch_idle(&self) -> bool {
+        self.pending.is_none()
+            && self.pending_local.is_none()
+            && self.child.is_none()
+            && self.server_job.is_none()
+            && self.client_job.is_none()
+    }
+
     fn play(&mut self) {
         // A screenshot run cannot prepare files or launch a child, even by pad.
-        if self.screenshot.is_some()
-            || self.update_installing()
-            || self.pending.is_some()
-            || self.child.is_some()
-        {
-            return;
-        }
-        if self.client_job.is_some() {
-            self.message = "Return to Play to see or pause your download.".into();
+        if self.screenshot.is_some() || self.update_installing() || !self.launch_idle() {
             return;
         }
         if !self.patch_allows_play() {
@@ -815,11 +844,11 @@ impl Launcher {
             };
             return;
         }
-        let client = PathBuf::from(&self.client);
+        let client = PathBuf::from(self.client.trim());
         if self.needs_directx(&client) {
             return;
         }
-        let locale = (!self.locale.trim().is_empty()).then(|| PathBuf::from(&self.locale));
+        let locale = (!self.locale.trim().is_empty()).then(|| PathBuf::from(self.locale.trim()));
         let server = &self.servers[self.selected];
         let address = server.address.clone();
         let profile_id = server.profile_id.trim().to_owned();
@@ -906,8 +935,16 @@ impl Launcher {
                 "The local server is being checked or downloaded. Try again in a moment.".into();
             return;
         }
+        if !self.patch_allows_realm(0) {
+            self.message = "Finish verifying the local realm's patch before playing.".into();
+            return;
+        }
         let mut local = LocalSettings::packaged(&root);
         if !local.missing().is_empty() {
+            if osfr_launcher::fill::PLAYTEST_PACK.is_some() {
+                self.message = "The playtest needs its matching local server.".into();
+                return;
+            }
             // A79: one press is enough. The realm starts by itself once the download installs.
             self.start_server_job(true);
             self.play_after_server = self.server_job.is_some();
@@ -917,8 +954,8 @@ impl Launcher {
             && self.test_realm
             && osfr_launcher::local::server_release_at_least(&root, (0, 1, 7));
         if self.host && self.host_internet {
-            match self.host_public.trim().parse::<std::net::IpAddr>() {
-                Ok(ip) if !ip.is_unspecified() && !ip.is_loopback() && !ip.is_multicast() => {
+            match self.public_host_ip() {
+                Some(ip) => {
                     local.host = Some(std::net::IpAddr::from([0, 0, 0, 0]));
                     local.public = Some(ip);
                     if self.list_realm && osfr_launcher::local::server_supports_listing(&root) {
@@ -950,11 +987,11 @@ impl Launcher {
             };
             return;
         }
-        let client = PathBuf::from(&self.client);
+        let client = PathBuf::from(self.client.trim());
         if self.needs_directx(&client) {
             return;
         }
-        let locale = (!self.locale.trim().is_empty()).then(|| PathBuf::from(&self.locale));
+        let locale = (!self.locale.trim().is_empty()).then(|| PathBuf::from(self.locale.trim()));
         let settings = self.settings;
         let (sender, receiver) = mpsc::channel();
         self.pending_local = Some(receiver);
@@ -1086,7 +1123,7 @@ impl Launcher {
             .launcher_dir
             .as_ref()
             .is_some_and(|root| LocalSettings::packaged(root).missing().is_empty());
-        if installed {
+        if installed && osfr_launcher::fill::PLAYTEST_PACK.is_none() {
             self.start_server_job(false);
         }
     }
@@ -1241,14 +1278,17 @@ impl Launcher {
     }
 
     fn patch_allows_play(&self) -> bool {
-        self.patch_job.is_none()
-            && !self.patch_preview
-            && (self.servers[self.selected]
-                .patch
-                .manifest_url
-                .trim()
-                .is_empty()
-                || self.patch_ready.as_ref() == Some(&self.patch_selection()))
+        self.patch_allows_realm(self.selected)
+    }
+
+    // Host always starts the local realm, even when Play shows a friend's realm.
+    fn patch_allows_realm(&self, index: usize) -> bool {
+        let patch = &self.servers[index].patch;
+        !self.patch_active()
+            && (patch.manifest_url.trim().is_empty()
+                || self.patch_ready.as_ref().is_some_and(|(folder, verified, source)| {
+                    *verified == index && folder == self.client.trim() && source == patch
+                }))
     }
 
     fn patch_active(&self) -> bool {
@@ -1256,7 +1296,7 @@ impl Launcher {
     }
 
     fn create_join_profile(&mut self) {
-        if self.servers.len() >= 16 {
+        if self.servers.len() >= 16 && bare_remote(&self.servers, self.join_address.trim()).is_none() {
             self.message =
                 "This launcher already has 16 realms. Remove one before adding another.".into();
             return;
@@ -1303,6 +1343,7 @@ impl Launcher {
             || self.patch_job.is_some()
             || self.client_job.is_some()
             || self.pending_local.is_some()
+            || self.play_after_server
             || (self.download_pending && self.needs_client())
             || self.pending.is_some()
             || self.child.is_some()
@@ -1441,6 +1482,9 @@ impl Launcher {
     }
 
     fn record_focus(&mut self, target: FocusTarget, response: &egui::Response) {
+        if response.gained_focus() {
+            response.scroll_to_me(None);
+        }
         self.focus_targets.push((target, response.id));
     }
 
@@ -1462,6 +1506,36 @@ impl Launcher {
         }
     }
 
+    fn show_play(&mut self) {
+        self.admin_page = false;
+        self.settings_page = false;
+        self.host_page = false;
+        self.servers_page = false;
+        self.realm_popup = false;
+    }
+
+    fn dialog_open(&self) -> bool {
+        self.welcome_open || self.news_open.is_some() || self.join_open
+    }
+
+    fn back(&mut self, ctx: &egui::Context) {
+        if egui::Popup::is_any_open(ctx) {
+            egui::Popup::close_all(ctx);
+        } else if self.join_open {
+            self.join_open = false;
+        } else if self.news_open.is_some() {
+            self.news_open = None;
+        } else if self.welcome_open {
+            self.welcome_open = false;
+        } else if self.realm_popup {
+            self.realm_popup = false;
+            self.focus_target(ctx, FocusTarget::ChangeRealm);
+        } else {
+            self.show_play();
+            self.focus_target(ctx, FocusTarget::RealmsTab);
+        }
+    }
+
     fn navigation(&mut self, ctx: &egui::Context) {
         let focused = ctx.input(|i| i.focused);
         let actions = self
@@ -1479,11 +1553,19 @@ impl Launcher {
             }
             .into();
         }
+        self.handle_navigation(ctx, actions);
+    }
+
+    fn handle_navigation(&mut self, ctx: &egui::Context, actions: Vec<Navigation>) {
         let modal = self.show_update();
         for action in actions {
             match action {
                 Navigation::Previous | Navigation::Next | Navigation::Left | Navigation::Right => {
-                    if modal || self.admin_page {
+                    if modal || self.dialog_open() || self.realm_popup || self.admin_page
+                        || self.host_page || self.servers_page || self.patch_active()
+                        || (self.settings_page && self.advanced_open)
+                        || egui::Popup::is_any_open(ctx)
+                    {
                         let direction = if matches!(action, Navigation::Next | Navigation::Right) {
                             egui::FocusDirection::Next
                         } else {
@@ -1504,13 +1586,17 @@ impl Launcher {
                     return;
                 }
                 Navigation::Back => {
-                    self.admin_page = false;
-                    self.settings_page = false;
-                    self.focus_target(ctx, FocusTarget::RealmsTab);
+                    self.back(ctx);
+                    return;
                 }
                 Navigation::Settings => {
-                    self.admin_page = false;
-                    self.settings_page = !self.settings_page;
+                    if self.dialog_open() {
+                        self.back(ctx);
+                        return;
+                    }
+                    let open = !self.settings_page;
+                    self.show_play();
+                    self.settings_page = open;
                     self.focus_target(
                         ctx,
                         if self.settings_page {
@@ -1536,9 +1622,8 @@ impl Launcher {
                 }
             }
         }
-        if !modal && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            self.admin_page = false;
-            self.settings_page = false;
+        if !modal && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            self.back(ctx);
         }
     }
 
@@ -1771,9 +1856,7 @@ impl Launcher {
             );
             self.record_focus(FocusTarget::Back, &back);
             if back.clicked() {
-                self.settings_page = false;
-                self.host_page = false;
-                self.servers_page = false;
+                self.show_play();
             }
     
             let label = if self.advanced_open {
@@ -1805,25 +1888,19 @@ impl Launcher {
         ui.add_space(gap);
         self.join_realm_ui(ui, compact);
         let field_height = if compact { 34.0 } else { 42.0 };
-        if !self.needs_client() && self.launcher_dir.is_some() {
-            let idle = self.screenshot.is_none()
-                && self.child.is_none()
-                && self.client_job.is_none()
-                && !self.patch_active()
-                && self.pending.is_none()
-                && self.pending_local.is_none();
-            if ui
-                .add_enabled(idle, egui::Button::new("Repair downloaded client"))
-                .clicked()
+        let installed = !self.needs_client();
+        let idle = self.screenshot.is_none() && self.child.is_none() && self.client_job.is_none()
+            && !self.patch_active() && self.pending.is_none() && self.pending_local.is_none()
+            && !self.play_after_server;
+        if installed {
+            if self.launcher_dir.is_some()
+                && ui.add_enabled(idle, egui::Button::new("Repair downloaded client")).clicked()
             {
                 self.start_client_download();
-                self.settings_page = false;
+                self.show_play();
+                return;
             }
-        }
-        if !self.needs_client() {
             let folder = Path::new(self.client.trim());
-            let idle = self.screenshot.is_none() && self.child.is_none() && self.client_job.is_none()
-                && !self.patch_active() && self.pending.is_none() && self.pending_local.is_none();
             ui.add_enabled_ui(idle, |ui| {
                 if osfr_launcher::gm_tools::installed(folder) && ui.button("Remove legacy GM overlay").clicked() {
                     self.message = match osfr_launcher::gm_tools::remove(folder) {
@@ -1894,11 +1971,7 @@ impl Launcher {
                 &self.art,
                 "Verify and repair",
                 Vec2::new(185.0, 40.0),
-                !self.patch_active()
-                    && !self.needs_client()
-                    && self.pending.is_none()
-                    && self.child.is_none()
-                    && self.screenshot.is_none(),
+                idle && installed,
                 theme::ButtonSkin::Standard,
             );
             self.record_focus(FocusTarget::VerifyPatch, &verify);
@@ -2136,6 +2209,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Err(error) => {
                 eprintln!("{error}");
                 std::process::exit(2);
+            }
+        }
+    }
+    // Never migrate a private server or enroll a test character in the normal profile.
+    if osfr_launcher::fill::PLAYTEST_PACK.is_some() {
+        let exe = std::env::current_exe()?;
+        let home = exe.parent().and_then(Path::parent).ok_or("Missing playtest folder")?;
+        for name in ["APPDATA", "LOCALAPPDATA"] {
+            if std::env::var_os(name).as_deref() != Some(home.as_os_str()) {
+                return Err("Start this private build with Play.cmd.".into());
             }
         }
     }
@@ -2453,6 +2536,19 @@ mod tests {
         finish(&mut app, Err("offline".into()), true);
         assert!(app.message.contains("Could not download"), "{}", app.message);
         assert!(!app.play_after_server);
+        // A patch configured while the server was downloading must still
+        // cover the deferred local launch and the Host shortcut.
+        app.servers[0].patch.manifest_url = "https://example.invalid/manifest.json".into();
+        app.servers.push(Server {
+            name: "Friends".into(), address: "192.0.2.1:20042".into(),
+            profile_id: "joined".into(), patch: PatchSource::default(),
+        });
+        app.selected = 1;
+        assert!(app.patch_allows_play());
+        finish(&mut app, Ok(outcome()), true);
+        assert_eq!(app.message, "Finish verifying the local realm's patch before playing.");
+        assert!(!app.play_after_server && app.pending_local.is_none());
+        app.servers[0].patch.manifest_url.clear();
         finish(&mut app, Ok(outcome()), true);
         assert_eq!(app.message, "Choose Download Client on the Play tab.");
         assert!(!app.play_after_server && app.server_job.is_none() && app.pending_local.is_none());

@@ -18,7 +18,11 @@ const DOCK_H: f32 = CHIP_H + GAP + PLAY_H + GAP + NEWS_H;
 impl Launcher {
     pub(super) fn redesigned_ui(&mut self, ctx: &egui::Context) {
         let modal = self.show_update();
+        // A foreground Area absorbs pointer clicks, but keyboard and controller
+        // activation can still reach the previously focused widget underneath.
+        let blocked = modal || self.dialog_open();
         egui::TopBottomPanel::top("rd-top")
+            .exact_height(110.0) // 96-point header plus both margins, including the first frame.
             .frame(egui::Frame::new().inner_margin(egui::Margin {
                 left: 12,
                 right: 12,
@@ -26,7 +30,7 @@ impl Launcher {
                 bottom: 4,
             }))
             .show(ctx, |ui| {
-                if modal { ui.disable(); }
+                if blocked { ui.disable(); }
                 self.top_bar(ui)
             });
         egui::TopBottomPanel::bottom("rd-status")
@@ -37,7 +41,7 @@ impl Launcher {
                 bottom: 8,
             }))
             .show(ctx, |ui| {
-                if modal { ui.disable(); }
+                if blocked { ui.disable(); }
                 ui.horizontal_wrapped(|ui| {
                     let guide = theme::button(
                         ui,
@@ -47,6 +51,7 @@ impl Launcher {
                         true,
                         theme::ButtonSkin::Standard,
                     );
+                    self.record_focus(FocusTarget::Guide, &guide);
                     if guide.clicked() {
                         self.welcome_open = true;
                     }
@@ -56,11 +61,9 @@ impl Launcher {
                     );
                     self.record_focus(FocusTarget::Admin, &staff);
                     if staff.clicked() {
-                        self.admin_page = !self.admin_page;
-                        self.settings_page = false;
-                        self.servers_page = false;
-                        self.host_page = false;
-                        self.realm_popup = false;
+                        let open = !self.admin_page;
+                        self.show_play();
+                        self.admin_page = open;
                     }
                     // The intro line is what the guide explains; real news (errors, progress) still shows.
                     if self.message != INTRO {
@@ -82,7 +85,7 @@ impl Launcher {
                 bottom: 4,
             }))
             .show(ctx, |ui| {
-                if modal { ui.disable(); }
+                if blocked { ui.disable(); }
                 if self.admin_page || self.settings_page {
                     let rect = ui.available_rect_before_wrap();
                     ui.painter().add(theme::panel_shape(&self.art, rect));
@@ -135,10 +138,7 @@ impl Launcher {
                     egui::Sense::click(),
                 );
                 if stamp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                    self.admin_page = false;
-                    self.settings_page = false;
-                    self.servers_page = false;
-                    self.host_page = false;
+                    self.show_play();
                     self.parade = Some(ui.input(|i| i.time));
                 }
                 ui.painter()
@@ -155,13 +155,15 @@ impl Launcher {
                 } else {
                     0
                 };
+                let tab_scale = ((ui.available_width() - 3.0 * ui.spacing().item_spacing.x)
+                    / (2.0 * 124.0 + 2.0 * 150.0)).min(1.0);
                 for (page, label) in [(0, "Play"), (1, "Host"), (3, "Servers"), (2, "Settings")] {
                     let enabled = page != 1 || self.launcher_dir.is_some();
                     let tab = theme::button(
                         ui,
                         &self.art,
                         label,
-                        Vec2::new(if page >= 2 { 150.0 } else { 124.0 }, 52.0),
+                        Vec2::new(tab_scale * if page >= 2 { 150.0 } else { 124.0 }, 52.0),
                         enabled,
                         theme::ButtonSkin::Tab {
                             selected: current == page,
@@ -169,11 +171,13 @@ impl Launcher {
                     );
                     match page {
                         0 => self.record_focus(FocusTarget::RealmsTab, &tab),
+                        1 if enabled => self.record_focus(FocusTarget::HostTab, &tab),
                         2 => self.record_focus(FocusTarget::SettingsTab, &tab),
+                        3 => self.record_focus(FocusTarget::ServersTab, &tab),
                         _ => {}
                     }
                     if tab.clicked() {
-                        self.admin_page = false;
+                        self.show_play();
                         self.settings_page = page == 2;
                         self.host_page = page == 1;
                         self.servers_page = page == 3;
@@ -228,9 +232,6 @@ impl Launcher {
                         .auto_shrink([false, true])
                         .show(ui, |ui| self.news_cards(ui));
                 });
-                if self.patch_active() {
-                    self.patch_progress_ui(ui);
-                }
                 self.github_bubble(ui);
             },
         );
@@ -464,12 +465,13 @@ impl Launcher {
             return;
         }
         let screen = ctx.content_rect();
-        let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        let mut close = false;
         egui::Area::new(egui::Id::new("rd-join"))
             .order(egui::Order::Foreground)
+            .sense(egui::Sense::CLICK)
             .fixed_pos(screen.min)
             .show(ctx, |ui| {
-                let scrim = ui.allocate_rect(screen, egui::Sense::click());
+                let scrim = ui.allocate_rect(screen, egui::Sense::CLICK);
                 ui.painter()
                     .rect_filled(screen, 0.0, Color32::from_black_alpha(170));
                 close |= scrim.clicked();
@@ -480,7 +482,7 @@ impl Launcher {
                         (screen.height() - 60.0).min(430.0),
                     ),
                 );
-                ui.allocate_rect(panel, egui::Sense::click());
+                ui.allocate_rect(panel, egui::Sense::CLICK);
                 ui.painter().add(theme::panel_shape(&self.art, panel));
                 ui.scope_builder(
                     egui::UiBuilder::new().max_rect(panel.shrink(PANEL_PAD)),
@@ -511,7 +513,7 @@ impl Launcher {
                             self.join_public_key = None;
                         }
                         ui.add_space(6.0);
-                        theme::text_field(
+                        let identity = theme::text_field(
                             ui,
                             &self.art,
                             &mut self.join_identity,
@@ -519,6 +521,9 @@ impl Launcher {
                             Vec2::new(width, 42.0),
                             64,
                         );
+                        if identity.changed() {
+                            self.join_public_key = None;
+                        }
                         let note = match parse_server_identity(&self.join_identity) {
                             Some(identity) => format!(
                                 "Fingerprint {}: check it matches the one your host sees.",
@@ -528,7 +533,7 @@ impl Launcher {
                         };
                         ui.label(RichText::new(note).color(Color32::from_rgb(222, 222, 250)));
                         ui.add_space(6.0);
-                        theme::text_field(
+                        let handle = theme::text_field(
                             ui,
                             &self.art,
                             &mut self.join_handle,
@@ -536,12 +541,17 @@ impl Launcher {
                             Vec2::new(width, 42.0),
                             32,
                         );
+                        if handle.changed() {
+                            self.join_public_key = None;
+                        }
                         ui.add_space(12.0);
                         ui.horizontal(|ui| {
                             ui.add_space(((ui.available_width() - 160.0 - 12.0 - 130.0) / 2.0).max(0.0));
                             let ready = !self.join_address.trim().is_empty()
                                 && self.join_handle.trim().len() >= 3
-                                && self.screenshot.is_none();
+                                && self.screenshot.is_none()
+                                && self.launch_idle()
+                                && !self.patch_active();
                             if theme::button(
                                 ui,
                                 &self.art,
@@ -599,9 +609,6 @@ impl Launcher {
         if let Some(index) = known {
             self.selected = index;
         } else {
-            self.servers
-                .retain(|s| !(s.profile_id.is_empty() && s.address == address));
-            self.selected = self.selected.min(self.servers.len().saturating_sub(1));
             self.join_public_key = None;
             self.create_join_profile();
             if self.join_public_key.is_none() {
@@ -770,6 +777,10 @@ impl Launcher {
                             if favorite { gold } else { Color32::TRANSPARENT },
                             egui::Stroke::new(2.5_f32, gold),
                         );
+                        theme::focus_outline(ui, &star);
+                        if star.gained_focus() {
+                            star.scroll_to_me(None);
+                        }
                         if star.clicked() {
                             if favorite {
                                 self.favorites.retain(|id| id != &listing.identity);
@@ -801,7 +812,11 @@ impl Launcher {
                         let join = ui.put(join_rect, |ui: &mut egui::Ui| {
                             theme::button(ui, &self.art, "Join", Vec2::new(116.0, 42.0), true, theme::ButtonSkin::Standard)
                         });
+                        if join.gained_focus() {
+                            join.scroll_to_me(None);
+                        }
                         if join.clicked() {
+                            self.join_public_key = None;
                             self.join_address = listing.address.clone();
                             self.join_identity = listing.identity.clone();
                             self.join_broker = listing.broker.clone();
@@ -889,12 +904,13 @@ impl Launcher {
             return;
         }
         let screen = ctx.content_rect();
-        let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        let mut close = false;
         egui::Area::new(egui::Id::new("rd-welcome"))
             .order(egui::Order::Foreground)
+            .sense(egui::Sense::CLICK)
             .fixed_pos(screen.min)
             .show(ctx, |ui| {
-                ui.allocate_rect(screen, egui::Sense::click());
+                ui.allocate_rect(screen, egui::Sense::CLICK);
                 ui.painter()
                     .rect_filled(screen, 0.0, Color32::from_black_alpha(170));
                 let panel = egui::Rect::from_center_size(
@@ -904,7 +920,7 @@ impl Launcher {
                         (screen.height() - 80.0).min(440.0),
                     ),
                 );
-                ui.allocate_rect(panel, egui::Sense::click());
+                ui.allocate_rect(panel, egui::Sense::CLICK);
                 ui.painter().add(theme::panel_shape(&self.art, panel));
                 ui.scope_builder(
                     egui::UiBuilder::new().max_rect(panel.shrink(PANEL_PAD)),
@@ -934,18 +950,16 @@ impl Launcher {
                                 )
                                 .clicked()
                             };
-                            if button(ui, &self.art, "Go to Settings", 190.0) {
-                                self.admin_page = false;
-                                self.settings_page = true;
-                                self.host_page = false;
-                                self.servers_page = false;
-                                close = true;
-                            }
-                            if button(ui, &self.art, "Full guide", 150.0) {
+                            let settings = button(ui, &self.art, "Go to Settings", 190.0);
+                            let guide = button(ui, &self.art, "Full guide", 150.0);
+                            let play = button(ui, &self.art, "Let's play!", 150.0);
+                            if settings || play {
+                                self.show_play();
+                                self.settings_page = settings;
+                            } else if guide {
                                 self.news_open = Some(guide_item());
-                                close = true;
                             }
-                            close |= button(ui, &self.art, "Let's play!", 150.0);
+                            close = settings || guide || play;
                         });
                     },
                 );
@@ -960,12 +974,13 @@ impl Launcher {
             return;
         };
         let screen = ctx.content_rect();
-        let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        let mut close = false;
         egui::Area::new(egui::Id::new("rd-notes"))
             .order(egui::Order::Foreground)
+            .sense(egui::Sense::CLICK)
             .fixed_pos(screen.min)
             .show(ctx, |ui| {
-                let scrim = ui.allocate_rect(screen, egui::Sense::click());
+                let scrim = ui.allocate_rect(screen, egui::Sense::CLICK);
                 ui.painter()
                     .rect_filled(screen, 0.0, Color32::from_black_alpha(170));
                 close |= scrim.clicked();
@@ -977,7 +992,7 @@ impl Launcher {
                     ),
                 );
                 // The panel takes its own clicks so only the scrim closes the window.
-                ui.allocate_rect(panel, egui::Sense::click());
+                ui.allocate_rect(panel, egui::Sense::CLICK);
                 ui.painter().add(theme::panel_shape(&self.art, panel));
                 ui.scope_builder(
                     egui::UiBuilder::new().max_rect(panel.shrink(PANEL_PAD)),
@@ -1097,7 +1112,7 @@ impl Launcher {
                 }
             },
         );
-        if self.realm_popup && self.client_job.is_none() && !self.needs_client() {
+        if self.realm_popup && ui.is_enabled() && self.client_job.is_none() && !self.needs_client() {
             self.realm_chooser(ui, scene);
         }
     }
@@ -1203,6 +1218,7 @@ impl Launcher {
             );
         }
         painter.galley(at, change, TEAL_INK);
+        self.record_focus(FocusTarget::ChangeRealm, &response);
         if response.clicked() {
             self.realm_popup = !self.realm_popup;
         }
@@ -1223,10 +1239,8 @@ impl Launcher {
         } else {
             "PLAY NOW!"
         };
-        let ready = self.pending.is_none()
-            && self.pending_local.is_none()
-            && self.child.is_none()
-            && self.server_job.is_none()
+        let ready = self.launch_idle()
+            && !self.realm_popup
             && self.patch_allows_play()
             && (self.screenshot.is_none() || self.focus_play_on_start);
         let play = theme::button(
@@ -1244,17 +1258,18 @@ impl Launcher {
         }
         if play.clicked() {
             // The local realm (this PC) runs the bundled server; any other realm launches the client at it.
-            let local = self
-                .servers
-                .get(self.selected)
-                .is_some_and(|s| s.address.starts_with("127.0.0.1"));
-            if local && self.launcher_dir.is_some() {
+            if self.selected == 0 && self.launcher_dir.is_some() {
                 self.play_locally();
             } else {
                 self.play();
             }
         }
         ui.add_space(GAP);
+        if self.patch_active() {
+            // Keep Cancel in the dock, even without a news panel or with a full list of cards.
+            self.patch_progress_ui(ui);
+            return;
+        }
         let news = self
             .news
             .first()
@@ -1295,9 +1310,11 @@ impl Launcher {
     }
 
     fn realm_chooser(&mut self, ui: &mut egui::Ui, scene: egui::Rect) {
+        let height = (300.0 + 50.0 * self.servers.len().saturating_sub(1) as f32)
+            .min(scene.height().max(300.0));
         let rect = egui::Rect::from_min_size(
-            scene.min + Vec2::new(16.0, 16.0),
-            Vec2::new(scene.width().min(420.0) - 32.0, 300.0),
+            scene.min + Vec2::new(16.0, (scene.height() - height).clamp(0.0, 16.0)),
+            Vec2::new(scene.width().min(420.0) - 32.0, height),
         );
         egui::Area::new(egui::Id::new("rd-realms"))
             .fixed_pos(rect.min)
@@ -1307,20 +1324,26 @@ impl Launcher {
                     egui::UiBuilder::new().max_rect(rect.shrink(PANEL_PAD)),
                     |ui| {
                         panel_title(ui, "Choose a realm");
-                        for index in 0..self.servers.len() {
-                            let text = format!(
-                                "{}  ·  {}",
-                                self.servers[index].name, self.servers[index].address
-                            );
-                            let row = ui.selectable_label(
-                                index == self.selected,
-                                RichText::new(text).color(Color32::WHITE),
-                            );
-                            self.record_focus(FocusTarget::RealmRow(index), &row);
-                            if row.clicked() {
-                                self.selected = index;
-                            }
-                        }
+                        // Reserve the join, profile and Done controls below a long roster.
+                        egui::ScrollArea::vertical()
+                            .max_height((ui.available_height() - 150.0).max(44.0))
+                            .min_scrolled_height(44.0)
+                            .show(ui, |ui| {
+                                for index in 0..self.servers.len() {
+                                    let text = format!(
+                                        "{}  ·  {}",
+                                        self.servers[index].name, self.servers[index].address
+                                    );
+                                    let row = ui.selectable_label(
+                                        index == self.selected,
+                                        RichText::new(text).color(Color32::WHITE),
+                                    );
+                                    self.record_focus(FocusTarget::RealmRow(index), &row);
+                                    if row.clicked() {
+                                        self.selected = index;
+                                    }
+                                }
+                            });
                         let join = theme::button(
                             ui,
                             &self.art,
@@ -1331,10 +1354,17 @@ impl Launcher {
                         );
                         self.record_focus(FocusTarget::AddRealm, &join);
                         if join.clicked() {
+                            self.join_address.clear();
+                            self.join_broker.clear();
+                            self.join_broker_edited = false;
+                            self.join_identity.clear();
+                            self.join_public_key = None;
                             self.join_open = true;
                             self.realm_popup = false;
                         }
-                        if let Some(server) = self.servers.get_mut(self.selected) {
+                        if self.selected == 0 {
+                            ui.label("Local login");
+                        } else if let Some(server) = self.servers.get_mut(self.selected) {
                             let label =
                                 profile_label(&server.profile_id, &self.profiles).to_owned();
                             let profile = egui::ComboBox::from_id_salt("login-profile")
@@ -1387,11 +1417,15 @@ impl Launcher {
         ui.painter().add(theme::panel_shape(&self.art, right));
         ui.scope_builder(
             egui::UiBuilder::new().max_rect(left.shrink(PANEL_PAD)),
-            |ui| self.host_setup(ui),
+            |ui| {
+                egui::ScrollArea::vertical().id_salt("host-setup").show(ui, |ui| self.host_setup(ui));
+            },
         );
         ui.scope_builder(
             egui::UiBuilder::new().max_rect(right.shrink(PANEL_PAD)),
-            |ui| self.host_check(ui),
+            |ui| {
+                egui::ScrollArea::vertical().id_salt("host-check").show(ui, |ui| self.host_check(ui));
+            },
         );
     }
 
@@ -1442,6 +1476,10 @@ impl Launcher {
                 egui::FontId::proportional(14.0),
                 color,
             );
+            theme::focus_outline(ui, &response);
+            if response.gained_focus() {
+                response.scroll_to_me(None);
+            }
             if response.clicked() {
                 self.host = index > 0;
                 self.host_internet = index == 2;
@@ -1460,13 +1498,14 @@ impl Launcher {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Public IP").strong().color(Color32::WHITE));
                 let (art, value) = (&self.art, &mut self.host_public);
+                let field_width = (ui.available_width() - 104.0).clamp(90.0, 200.0);
                 ui.scope_builder(egui::UiBuilder::new().id("host-public-ip"), |ui| {
                     theme::text_field(
                         ui,
                         art,
                         value,
                         "e.g. 203.0.113.7",
-                        Vec2::new(200.0, 42.0),
+                        Vec2::new(field_width, 42.0),
                         45,
                     )
                 });
@@ -1493,7 +1532,8 @@ impl Launcher {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Forward").strong().color(Color32::WHITE));
                 let mut shown = ports.clone();
-                theme::read_only_text_field(ui, &self.art, &shown, "", Vec2::new(240.0, 42.0));
+                let field_width = (ui.available_width() - 94.0).clamp(90.0, 240.0);
+                theme::read_only_text_field(ui, &self.art, &shown, "", Vec2::new(field_width, 42.0));
                 if theme::button(
                     ui,
                     &self.art,
@@ -1559,7 +1599,7 @@ impl Launcher {
             .as_ref()
             .is_some_and(|root| LocalSettings::packaged(root).missing().is_empty());
         let ip = self.host_public.trim().to_owned();
-        let ip_ok = ip.parse::<std::net::IpAddr>().is_ok();
+        let ip_ok = self.public_host_ip().is_some();
         let client_ok = !self.needs_client();
         // Each row: passed, what it checks, and what it found (or what to do).
         let rows = [
@@ -1641,25 +1681,25 @@ impl Launcher {
             ui.add_space(6.0);
         }
         ui.add_space(6.0);
-        let idle = self.pending.is_none()
-            && self.pending_local.is_none()
-            && self.child.is_none()
-            && self.server_job.is_none();
         // A79: the same wait PLAY NOW! shows, so a greyed button says why.
         let host_label = match &self.server_job {
             Some(job) if job.had_server => "CHECKING...",
             Some(_) => "DOWNLOADING...",
+            None if self.patch_active() => "PATCHING...",
             None => "HOST & PLAY",
         };
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let go = theme::button(
                 ui,
                 &self.art,
                 host_label,
                 Vec2::new(250.0, 70.0),
-                idle && self.host,
+                self.launch_idle() && self.host && self.patch_allows_realm(0) && self.screenshot.is_none(),
                 theme::ButtonSkin::Play,
             );
+            if go.gained_focus() {
+                go.scroll_to_me(None);
+            }
             if go.clicked() {
                 self.play_locally();
             }
@@ -1683,6 +1723,10 @@ impl Launcher {
                 theme::display(15.0),
                 Color32::from_rgb(4, 30, 42),
             );
+            theme::focus_outline(ui, &response);
+            if response.gained_focus() {
+                response.scroll_to_me(None);
+            }
             if response.clicked() {
                 match details {
                     Some(text) => {
@@ -1697,6 +1741,9 @@ impl Launcher {
             }
         });
         if self.host {
+            if !self.patch_active() && !self.patch_allows_realm(0) {
+                ui.label("Select Local realm on Play, then verify its patch in Advanced settings.");
+            }
             ui.add_space(24.0);
             panel_title(ui, "Realm options");
             ui.add_space(8.0);
@@ -1921,13 +1968,19 @@ mod update_popup_tests {
     use super::*;
 
     fn frame(ctx: &egui::Context, app: &mut Launcher, events: Vec<egui::Event>) -> egui::FullOutput {
+        frame_at(ctx, app, Vec2::new(640.0, 480.0), events)
+    }
+
+    fn frame_at(ctx: &egui::Context, app: &mut Launcher, size: Vec2, events: Vec<egui::Event>) -> egui::FullOutput {
         ctx.run(egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(640.0, 480.0))),
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
             focused: true,
             events,
             ..Default::default()
         }, |ctx| {
             app.poll_launcher_update(ctx);
+            app.handle_navigation(ctx, Vec::new());
+            app.focus_targets.clear();
             app.redesigned_ui(ctx);
         })
     }
@@ -1953,6 +2006,131 @@ mod update_popup_tests {
         };
         frame(ctx, app, vec![egui::Event::PointerMoved(pos), button(true)]);
         frame(ctx, app, vec![button(false)])
+    }
+
+    #[test]
+    fn compact_tabs_and_guide_return_to_the_requested_screen() {
+        let ctx = egui::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = Launcher::new(&cc, Some("preview.png".into()), false, Rc::new(Cell::new(false)), false, Some(1.0)).unwrap();
+        let home = frame(&ctx, &mut app, vec![]);
+        click(&ctx, &mut app, caption(&home, "Settings").unwrap().center());
+        let settings = frame(&ctx, &mut app, vec![]);
+        assert!(caption(&settings, "Window size").is_some());
+        click(&ctx, &mut app, caption(&settings, "Get started").unwrap().center());
+        let key = |key| egui::Event::Key {
+            key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE,
+        };
+        // The guide must not pass activation through to a previously focused tab.
+        app.focus_target(&ctx, FocusTarget::Admin);
+        let guide = frame(&ctx, &mut app, vec![key(egui::Key::Enter)]);
+        assert!(caption(&guide, "Hello, Free Realmers!").is_some());
+        let dismissed = frame(&ctx, &mut app, vec![key(egui::Key::Escape)]);
+        assert!(caption(&dismissed, "Window size").is_some());
+        assert!(caption(&dismissed, "Hello, Free Realmers!").is_none());
+        click(&ctx, &mut app, caption(&dismissed, "Get started").unwrap().center());
+        let guide = frame(&ctx, &mut app, vec![]);
+        click(&ctx, &mut app, caption(&guide, "Let's play!").unwrap().center());
+        assert!(caption(&frame(&ctx, &mut app, vec![]), "DOWNLOAD CLIENT").is_some());
+    }
+
+    #[test]
+    fn internet_host_check_rejects_loopback_and_keeps_actions_inside_their_panel() {
+        let ctx = egui::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = Launcher::new(&cc, Some("preview.png".into()), false, Rc::new(Cell::new(false)), false, Some(1.0)).unwrap();
+        app.host_page = true;
+        app.host = true;
+        app.host_internet = true;
+        app.host_public = "127.0.0.1".into();
+        let size = Vec2::new(940.0, 790.0);
+        frame_at(&ctx, &mut app, size, vec![]);
+        let view = frame_at(&ctx, &mut app, size, vec![]);
+        assert!(caption(&view, "needed").is_some());
+        for label in ["Find it", "Copy"] {
+            let button = caption(&view, label).unwrap();
+            assert!(button.right() < size.x / 2.0, "{label} crosses into Setup check");
+        }
+        let host = caption(&view, "HOST & PLAY").unwrap();
+        let copy = caption(&view, "Copy join details").unwrap();
+        assert!(copy.top() > host.bottom() && copy.right() < size.x - PANEL_PAD);
+    }
+
+    #[test]
+    fn controller_back_closes_the_join_dialog_before_leaving_servers() {
+        let ctx = egui::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = Launcher::new(&cc, Some("preview.png".into()), false, Rc::new(Cell::new(false)), false, Some(1.0)).unwrap();
+        app.browser.push(osfr_launcher::directory::Listing {
+            name: "Race night".into(), description: String::new(), address: "192.0.2.17:20042".into(),
+            broker: "192.0.2.17:20043".into(), identity: "ab".repeat(32),
+        });
+        let home = frame(&ctx, &mut app, vec![]);
+        click(&ctx, &mut app, caption(&home, "Servers").unwrap().center());
+        let list = frame(&ctx, &mut app, vec![]);
+        click(&ctx, &mut app, caption(&list, "Join").unwrap().center());
+        let join = frame(&ctx, &mut app, vec![]);
+        assert!(caption(&join, "Join a friend's realm").is_some());
+        app.handle_navigation(&ctx, vec![Navigation::Back]);
+        let list = frame(&ctx, &mut app, vec![]);
+        assert!(caption(&list, "Join a friend's realm").is_none());
+        assert!(caption(&list, "Refresh").is_some());
+        app.handle_navigation(&ctx, vec![Navigation::Back]);
+        assert!(caption(&frame(&ctx, &mut app, vec![]), "DOWNLOAD CLIENT").is_some());
+    }
+
+    #[test]
+    fn refused_join_cannot_remove_the_local_realm() {
+        let ctx = egui::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = Launcher::new(&cc, Some("preview.png".into()), false, Rc::new(Cell::new(false)), false, Some(1.0)).unwrap();
+        app.join_address = app.servers[0].address.clone();
+        app.join_broker = default_broker(&app.join_address);
+        app.join_identity = "ab".repeat(32);
+        app.join_handle = "not a valid handle".into();
+        assert!(!app.join_realm());
+        assert_eq!(app.servers.get(app.selected).map(|s| s.name.as_str()), Some("Local realm"));
+        assert!(app.patch_allows_play());
+    }
+
+    #[test]
+    fn long_realm_list_keeps_join_and_done_reachable() {
+        let ctx = egui::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = Launcher::new(&cc, Some("preview.png".into()), false, Rc::new(Cell::new(false)), false, Some(1.0)).unwrap();
+        let root = std::env::temp_dir().join(format!("grove-chooser-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("FreeRealms.exe"), b"").unwrap();
+        app.client = root.to_string_lossy().into_owned();
+        for index in 1..15 {
+            app.servers.push(Server {
+                name: format!("A realm with friends {index}"),
+                address: format!("192.0.2.{index}:20042"),
+                profile_id: format!("player-{index}"),
+                patch: PatchSource::default(),
+            });
+        }
+        let home = frame(&ctx, &mut app, vec![]);
+        click(&ctx, &mut app, caption(&home, "Change").unwrap().center());
+        let list = frame(&ctx, &mut app, vec![]);
+        assert!(caption(&list, "Join a friend's realm").is_some());
+        click(&ctx, &mut app, caption(&list, "Done").unwrap().center());
+        assert!(caption(&frame(&ctx, &mut app, vec![]), "Choose a realm").is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn compact_play_can_cancel_a_patch_without_opening_advanced_settings() {
+        let ctx = egui::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = Launcher::new(&cc, Some("preview.png".into()), false, Rc::new(Cell::new(false)), false, Some(1.0)).unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (_tx, result) = mpsc::channel();
+        app.patch_job = Some(PatchJob { selection: app.patch_selection(), cancel: cancel.clone(), result });
+        let view = frame(&ctx, &mut app, vec![]);
+        click(&ctx, &mut app, caption(&view, "Cancel").unwrap().center());
+        assert!(cancel.load(Ordering::Relaxed));
+        assert!(!app.patch_allows_play());
     }
 
     #[test]

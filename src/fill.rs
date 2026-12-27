@@ -19,6 +19,28 @@ const ROWS: &str = include_str!("../assets/fill-rows.txt");
 const MARKER: &str = "osfr-fill.txt";
 const MANIFEST: &str = "Assets_manifest.txt";
 
+/// A debug playtest stages a matched movie, manifest and server together. Never
+/// use a developer pin in a release, or fetch its unhosted pack from the bucket.
+pub const PLAYTEST_PACK: Option<&str> = if cfg!(debug_assertions) {
+    option_env!("OSFR_PLAYTEST_PACK_SHA256")
+} else {
+    None
+};
+
+fn verify_staged(client: &Path, expected: &str, cancel: &AtomicBool) -> Result<()> {
+    let marker = fs::read_to_string(client.join(MARKER)).map_err(|e| e.to_string())?;
+    let mut lines = marker.lines();
+    if lines.next() != Some(expected) {
+        return Err("The playtest needs its matching client pack.".into());
+    }
+    let name = lines.next().filter(|name| valid_pack(name)).ok_or("Invalid playtest pack name.")?;
+    let pack = fs::File::open(client.join(name)).map_err(|e| e.to_string())?;
+    if patch::hash_reader(pack, cancel)? != expected {
+        return Err("The playtest pack failed verification.".into());
+    }
+    Ok(())
+}
+
 /// True once this version of the pack is in place.
 pub fn installed(client: &Path) -> bool {
     fs::read_to_string(client.join(MARKER)).is_ok_and(|text| text.starts_with(SHA256))
@@ -27,6 +49,9 @@ pub fn installed(client: &Path) -> bool {
 /// Fetch the pack and add its rows; does nothing when it is already in place. The pack is checked
 /// against the size and hash above before it lands.
 pub fn install(client: &Path, cancel: &AtomicBool) -> Result<()> {
+    if let Some(pin) = PLAYTEST_PACK {
+        return verify_staged(client, pin, cancel);
+    }
     if installed(client) {
         return Ok(());
     }
@@ -117,6 +142,21 @@ mod tests {
         fs::write(dir.join(MARKER), "an older hash\nAssets_014.pack\n").unwrap();
         assert!(!installed(&dir));
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_private_pack_cannot_be_swapped_under_its_marker() {
+        let dir = folder("paired");
+        let pin = patch::sha256(b"matched").unwrap();
+        let cancel = AtomicBool::new(false);
+        fs::write(dir.join(MARKER), format!("{pin}\nAssets_014.pack\n")).unwrap();
+        let pack = dir.join("Assets_014.pack");
+        fs::write(&pack, b"matched").unwrap();
+        verify_staged(&dir, &pin, &cancel).unwrap();
+        fs::write(&pack, b"changed").unwrap();
+        assert!(verify_staged(&dir, &pin, &cancel).is_err());
+        assert_eq!(fs::read(&pack).unwrap(), b"changed");
+        fs::remove_dir_all(dir).unwrap();
     }
 
     /// Downloads the real pack: `cargo test -- --ignored`.
