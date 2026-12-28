@@ -289,6 +289,88 @@ fn invalid_config_or_target_never_changes_files() {
 }
 
 #[test]
+fn snow_days_uses_an_absolute_winter_across_utc_new_year() {
+    for (day, first) in [
+        (20_787, 2026), // Nov 30
+        (20_788, 2026), // Dec 1
+        (20_832, 2026), // Jan 14
+        (20_833, 2027), // Jan 15
+        (21_563, 2028), // Jan 14 following leap year
+        (21_564, 2029),
+    ] {
+        assert_eq!(
+            super::snow_days(day).unwrap(),
+            format!("{first}-12-01T00:00:00Z^{}-01-15T00:00:00Z^0", first + 1)
+        );
+    }
+}
+
+#[test]
+fn terrain_calendar_updates_only_the_winter_fields_once_and_backs_up_the_original() {
+    let scratch = Scratch::new();
+    let prepare = || LaunchPlan::build(
+        &scratch.0,
+        "127.0.0.1:20042",
+        None,
+        LaunchSettings::default(),
+        &mut LocalLoginStub,
+    );
+    let root = scratch.0.canonicalize().unwrap();
+    let path = root.join(super::TERRAIN_CALENDAR);
+    fs::create_dir(root.join("custom")).unwrap();
+    assert!(super::calendar_change(&root, 20_788).unwrap().is_none());
+    let original = b"# header\r\n1^Christmas^old^old^1^0^more\n2^Valentines^raw\xff\r\n5^Halloween^untouched";
+    fs::write(&path, original).unwrap();
+    let expected = b"# header\r\n1^Christmas^2026-12-01T00:00:00Z^2027-01-15T00:00:00Z^0^0^more\n2^Valentines^raw\xff\r\n5^Halloween^untouched";
+    let change = super::calendar_change(&root, 20_788).unwrap().unwrap();
+    assert_eq!(change.contents, expected);
+    let plan = prepare().unwrap();
+    assert_eq!(fs::read(&path).unwrap(), original);
+    let backup = plan.apply().unwrap();
+    assert_eq!(fs::read(backup.join(super::TERRAIN_CALENDAR)).unwrap(), original);
+    let live = fs::read(&path).unwrap();
+    assert_eq!(live, plan.changes.iter().find(|c| c.relative == super::TERRAIN_CALENDAR).unwrap().contents);
+    assert!(!prepare().unwrap().changed_files().any(|p| p == super::TERRAIN_CALENDAR));
+    fs::remove_file(&path).unwrap();
+    let cached = root.join("cache");
+    fs::write(&cached, original).unwrap();
+    fs::hard_link(&cached, &path).unwrap();
+    assert!(prepare().is_err());
+    assert_eq!(fs::read(&cached).unwrap(), original);
+}
+
+#[cfg(windows)]
+#[test]
+fn terrain_calendar_rejects_a_replaced_custom_directory_before_writing() {
+    let scratch = Scratch::new();
+    let other = Scratch::new();
+    let custom = scratch.0.join("custom");
+    fs::create_dir(&custom).unwrap();
+    let original = b"1^Christmas^old^old^1^0\r\n";
+    fs::write(scratch.0.join(super::TERRAIN_CALENDAR), original).unwrap();
+    let plan = LaunchPlan::build(
+        &scratch.0,
+        "127.0.0.1:20042",
+        None,
+        LaunchSettings::default(),
+        &mut LocalLoginStub,
+    ).unwrap();
+    let outside = other.0.join("custom");
+    fs::rename(&custom, &outside).unwrap();
+    let result = std::process::Command::new("cmd.exe")
+        .args(["/d", "/c", "mklink", "/J"])
+        .arg(&custom)
+        .arg(&outside)
+        .output().unwrap();
+    assert!(result.status.success());
+    let apply = plan.apply();
+    let read = super::calendar_change(&scratch.0.canonicalize().unwrap(), 20_788);
+    fs::remove_dir(&custom).unwrap();
+    assert!(read.is_err() && apply.is_err());
+    assert_eq!(fs::read(other.0.join(super::TERRAIN_CALENDAR)).unwrap(), original);
+}
+
+#[test]
 fn hard_link_target_is_refused() {
     let scratch = Scratch::new();
     let target = scratch.0.join("Baseline.ini");

@@ -28,13 +28,15 @@ pub const PLAYTEST_PACK: Option<&str> = if cfg!(debug_assertions) {
 };
 
 fn verify_staged(client: &Path, expected: &str, cancel: &AtomicBool) -> Result<()> {
-    let marker = fs::read_to_string(client.join(MARKER)).map_err(|e| e.to_string())?;
+    let marker = fs::read_to_string(client.join(MARKER))
+        .map_err(|e| format!("Cannot read the playtest pack marker: {e}"))?;
     let mut lines = marker.lines();
     if lines.next() != Some(expected) {
         return Err("The playtest needs its matching client pack.".into());
     }
     let name = lines.next().filter(|name| valid_pack(name)).ok_or("Invalid playtest pack name.")?;
-    let pack = fs::File::open(client.join(name)).map_err(|e| e.to_string())?;
+    let pack = fs::File::open(client.join(name))
+        .map_err(|e| format!("Cannot open playtest pack {name}: {e}"))?;
     if patch::hash_reader(pack, cancel)? != expected {
         return Err("The playtest pack failed verification.".into());
     }
@@ -161,7 +163,7 @@ mod tests {
 
     /// Downloads the real pack: `cargo test -- --ignored`.
     #[test]
-    #[ignore = "fetches 109 MB from the bucket"]
+    #[ignore = "fetches the public asset pack from the bucket"]
     fn the_bucket_serves_the_pinned_pack() {
         let dir = folder("live");
         fs::write(dir.join(MANIFEST), "keep.dds.z,1,2\n").unwrap();

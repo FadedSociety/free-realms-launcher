@@ -262,6 +262,9 @@ fn hard_link(path: &Path) -> Result<bool> {
 }
 
 fn safe_target(root: &Path, relative: &str) -> Result<PathBuf> {
+    if relative == TERRAIN_CALENDAR && !no_link(&root.join("custom"))?.is_dir() {
+        return Err("Unsafe client calendar directory.".into());
+    }
     let path = root.join(relative);
     if path.try_exists().map_err(io_error)? {
         regular(root, relative)?;
@@ -490,6 +493,64 @@ pub struct LaunchPlan {
     assets: Option<assets::Responder>,
 }
 
+const TERRAIN_CALENDAR: &str = "custom/TerrainCalendarDefinitions.txt";
+
+// The native yearly comparison puts both endpoints in the same year. Snow Days
+// crosses New Year, so give it one absolute UTC interval, refreshed on Play.
+fn snow_days(mut days: u64) -> Result<String> {
+    for year in 1970..=9998 {
+        let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+        let length = if leap { 366 } else { 365 };
+        if days < length {
+            let start = if days < 14 { year - 1 } else { year };
+            return Ok(format!("{start}-12-01T00:00:00Z^{}-01-15T00:00:00Z^0", start + 1));
+        }
+        days -= length;
+    }
+    Err("System date is outside the client calendar.".into())
+}
+
+fn calendar_change(root: &Path, days: u64) -> Result<Option<Change>> {
+    let custom = root.join("custom");
+    if let Err(error) = fs::symlink_metadata(&custom) {
+        if error.kind() == io::ErrorKind::NotFound {
+            return Ok(None);
+        }
+        return Err(io_error(error));
+    }
+    let path = safe_target(root, TERRAIN_CALENDAR)?;
+    if !path.try_exists().map_err(io_error)? {
+        return Ok(None);
+    }
+    let original = bounded_read(&path, CONFIG_LIMIT)?;
+    let prefix = b"1^Christmas^";
+    let mut at = 0;
+    for line in original.split_inclusive(|b| matches!(*b, b'\r' | b'\n')) {
+        if let Some(fields) = line.strip_prefix(prefix) {
+            let Some((end, _)) = fields.iter().enumerate().filter(|&(_, &b)| b == b'^').nth(2)
+            else {
+                return Err("Snow Days calendar row is incomplete.".into());
+            };
+            let dates = snow_days(days)?;
+            if &fields[..end] == dates.as_bytes() {
+                return Ok(None);
+            }
+            let begin = at + prefix.len();
+            let mut contents = Vec::with_capacity(original.len() - end + dates.len());
+            contents.extend_from_slice(&original[..begin]);
+            contents.extend_from_slice(dates.as_bytes());
+            contents.extend_from_slice(&original[begin + end..]);
+            return Ok(Some(Change {
+                relative: TERRAIN_CALENDAR.into(),
+                contents,
+                original: Some(original),
+            }));
+        }
+        at += line.len();
+    }
+    Ok(None)
+}
+
 impl LaunchPlan {
     pub fn build(
         client: &Path,
@@ -500,6 +561,7 @@ impl LaunchPlan {
     ) -> Result<Self> {
         validate_endpoint(endpoint)?;
         settings.validate()?;
+        no_link(client)?;
         let root = client.canonicalize().map_err(io_error)?;
         if !root.is_dir() || !no_link(&root.join("locale"))?.is_dir() {
             return Err("Choose a client folder containing a regular locale directory.".into());
@@ -605,10 +667,13 @@ impl LaunchPlan {
         if !parent.exists() && fs::symlink_metadata(&parent).is_ok() {
             return Err("Unsafe backup link.".into());
         }
-        let stamp = SystemTime::now()
+        let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map_err(|_| "System clock precedes the Unix epoch.")?
-            .as_nanos();
+            .map_err(|_| "System clock precedes the Unix epoch.")?;
+        if let Some(calendar) = calendar_change(&root, now.as_secs() / 86_400)? {
+            changes.push(calendar);
+        }
+        let stamp = now.as_nanos();
         let backup = parent.join(format!("w86-{stamp}-{}", std::process::id()));
         let arguments = launch_arguments(
             &text_or(&root, "FreeRealms.bat", DEFAULT_BATCH)?,

@@ -232,20 +232,29 @@ pub(crate) fn default_broker(address: &str) -> String {
 /// T771: the local realm's launcher profile id.
 const LOCAL_PROFILE: &str = "local-realm";
 
-/// The bucket's extra game files, for an install from before them. A failure only leaves them out:
-/// the game still starts.
-fn extra_files(client: &std::path::Path) {
-    let stop = std::sync::atomic::AtomicBool::new(false);
-    // The paired pack is checked before local enrollment, never overlaid by v5.
+/// Local and remote Play and Repair require the paired movies. Public extras remain optional.
+fn extra_files(client: &Path, stop: &AtomicBool) -> Result<(), String> {
+    let pack = osfr_launcher::fill::install(client, stop);
     if osfr_launcher::fill::PLAYTEST_PACK.is_some() {
-        return;
+        return pack;
     }
-    if let Err(error) = osfr_launcher::fill::install(client, &stop) {
+    if let Err(error) = pack {
         log::warn!("extra game files: {error}");
     }
-    if let Err(error) = osfr_launcher::card_art::fetch_art(client, &stop) {
+    if let Err(error) = osfr_launcher::card_art::fetch_art(client, stop) {
         log::warn!("card art: {error}");
     }
+    Ok(())
+}
+
+fn finish_assets(
+    client: &Path,
+    stop: &AtomicBool,
+    assets: Result<PatchReport, String>,
+) -> Result<PatchReport, String> {
+    let report = assets?;
+    extra_files(client, stop)?;
+    Ok(report)
 }
 
 /// Where the client and the local server live. A80: %LOCALAPPDATA%\FreeRealmsExpanded, with an
@@ -294,9 +303,7 @@ fn start_local(
     locale: Option<&Path>,
     settings: LaunchSettings,
 ) -> Result<(Child, Option<Responder>, LocalRealm), String> {
-    if osfr_launcher::fill::PLAYTEST_PACK.is_some() {
-        osfr_launcher::fill::install(client, &AtomicBool::new(false))?;
-    }
+    extra_files(client, &AtomicBool::new(false))?;
     let realm_dir = auth::ensure_profile_directory(LOCAL_PROFILE)
         .map_err(auth_error_message)?
         .join("realm");
@@ -344,7 +351,6 @@ fn start_local(
         osfr_launcher::local::make_admin(local, id).map_err(|e| e.to_string())?;
         std::fs::write(&admin, b"").map_err(|e| e.to_string())?;
     }
-    extra_files(std::path::Path::new(&client));
     let realm = LocalRealm::start(local, client, &realm_dir).map_err(|e| e.to_string())?;
     let mut login = RealmLogin {
         profile_id: LOCAL_PROFILE.into(),
@@ -874,11 +880,14 @@ impl Launcher {
         self.message = "Preparing client files and backups...".into();
         // One bounded preparation job; keep the window responsive during locale I/O.
         std::thread::spawn(move || {
+            if let Err(error) = extra_files(&client, &AtomicBool::new(false)) {
+                let _ = sender.send(Err(error));
+                return;
+            }
             character_select_names(&client);
             if let Some(content) = &content {
                 client_text(&client, content);
             }
-            extra_files(std::path::Path::new(&client));
             let mut login: Box<dyn LoginProvider + Send> = Box::new(RealmLogin {
                 profile_id,
                 broker: None,
@@ -1204,15 +1213,7 @@ impl Launcher {
                     phase: "Finishing",
                     ..Default::default()
                 });
-                // Owner 2026-11-05: the files the community host lacks come from our bucket. PLAY
-                // tries again if this one fails.
-                if let Err(error) = osfr_launcher::fill::install(&target, &stopping) {
-                    log::warn!("extra game files: {error}");
-                }
-                if let Err(error) = osfr_launcher::card_art::fetch_art(&target, &stopping) {
-                    log::warn!("card art: {error}");
-                }
-                (client, assets)
+                (client, finish_assets(&target, &stopping, assets))
             });
             let _ = sender.send(outcome);
         });
@@ -2429,6 +2430,48 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires the private launcher built with OSFR_PLAYTEST_PACK_SHA256"]
+    fn paired_repair_and_play_reject_mismatched_movies() {
+        let pin = osfr_launcher::fill::PLAYTEST_PACK.expect("paired launcher");
+        let root = std::env::temp_dir().join(format!("osfr-movies-{}", std::process::id()));
+        let client = root.join("client");
+        std::fs::create_dir_all(&client).unwrap();
+        std::fs::write(client.join("FreeRealms.exe"), b"").unwrap();
+        std::fs::write(client.join("osfr-fill.txt"), format!("{pin}\nAssets_014.pack\n")).unwrap();
+        let pack = client.join("Assets_014.pack");
+        std::fs::write(&pack, b"wrong movies").unwrap();
+        let cc = eframe::CreationContext::_new_kittest(egui::Context::default());
+        let mut app = Launcher::new(
+            &cc,
+            Some("preview.png".into()),
+            false,
+            Rc::new(Cell::new(false)),
+            false,
+            Some(1.0),
+        )
+        .unwrap();
+        app.launcher_dir = Some(root.clone());
+        app.client = client.to_string_lossy().into_owned();
+        app.download_pending = true;
+        let (tx, result) = mpsc::channel();
+        app.client_job = Some(ClientJob {
+            folder: client.clone(),
+            cancel: Arc::default(),
+            result,
+            progress: Arc::default(),
+        });
+        let assets = finish_assets(&client, &AtomicBool::new(false), Ok(PatchReport::default()));
+        tx.send(Ok((PatchReport::default(), assets))).unwrap();
+        app.poll_client();
+        assert!(app.needs_client());
+        assert!(app.message.contains("failed verification"), "{}", app.message);
+        assert_eq!(std::fs::read(&pack).unwrap(), b"wrong movies");
+        std::fs::remove_file(&pack).unwrap();
+        assert!(extra_files(&client, &AtomicBool::new(false)).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     /// First use: Play locally without `server/` downloads it and starts nothing. Here GitHub is
     /// a closed loopback port, so the download fails and the message says so.
