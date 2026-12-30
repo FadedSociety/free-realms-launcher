@@ -1,3 +1,7 @@
+
+Discord Link: https://discord.gg/BBrJpRFSvk
+
+
 # Free Realms Expanded launcher
 
 ## Hello, Free Realmers!
