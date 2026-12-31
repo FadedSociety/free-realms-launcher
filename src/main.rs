@@ -6,6 +6,7 @@ mod controller;
 mod diagnostics;
 mod download;
 mod redesign;
+mod server_folder;
 
 /// The status line a fresh launcher starts with; the Get started button stands in for it.
 pub(crate) const INTRO: &str = "Download the client on Play or choose an existing folder in Settings.";
@@ -492,6 +493,9 @@ pub(crate) enum FocusTarget {
     CopyPublicKey,
     Advanced,
     ClientFolder,
+    ServerFolder,
+    BrowseServer,
+    ApplyServer,
     LocaleFolder,
     WindowWidth,
     WindowHeight,
@@ -609,8 +613,12 @@ pub(crate) struct Launcher {
     /// T771: the servers "Play locally" started; dropping it stops them when the client closes.
     local: Option<LocalRealm>,
     pending_local: Option<mpsc::Receiver<Result<(Child, Option<Responder>, LocalRealm), String>>>,
-    /// The folder holding `server/` (the launcher's own), and where its releases come from.
+    /// Default install root. A separate server location never redirects client downloads.
     launcher_dir: Option<PathBuf>,
+    server_override: Option<PathBuf>,
+    server_input: String,
+    server_change: Option<mpsc::Receiver<Result<PathBuf, String>>>,
+    server_notice: String,
     release: ReleaseSource,
     server_job: Option<ServerJob>,
     launcher_update: Option<LauncherOffer>,
@@ -723,6 +731,10 @@ impl Launcher {
             local: None,
             pending_local: None,
             launcher_dir: None,
+            server_override: None,
+            server_input: String::new(),
+            server_change: None,
+            server_notice: String::new(),
             release: ReleaseSource::default(),
             server_job: None,
             launcher_update: None,
@@ -836,10 +848,7 @@ impl Launcher {
             return;
         }
         let settings = self.settings;
-        let content = self
-            .launcher_dir
-            .as_deref()
-            .map(|root| LocalSettings::packaged(root).content);
+        let content = self.server_root().map(|root| LocalSettings::packaged(root).content);
         let (sender, receiver) = mpsc::channel();
         self.pending = Some(receiver);
         self.message = "Preparing client files and backups...".into();
@@ -897,13 +906,16 @@ impl Launcher {
             self.message = "Return to Play to see or pause your download.".into();
             return;
         }
-        let Some(root) = self.launcher_dir.clone() else {
+        let Some(root) = self.server_root().map(Path::to_path_buf) else {
             self.message = "Could not find the launcher's folder.".into();
             return;
         };
         if self.server_job.is_some() {
             self.message =
                 "The local server is being checked or downloaded. Try again in a moment.".into();
+            return;
+        }
+        if !self.server_available() {
             return;
         }
         let mut local = LocalSettings::packaged(&root);
@@ -977,10 +989,10 @@ impl Launcher {
     /// Install or update the local server from the latest GitHub release, off the UI thread.
     /// `force` re-verifies every file even when the installed release is current.
     fn start_server_job(&mut self, force: bool) {
-        let Some(root) = self.launcher_dir.clone() else {
+        let Some(root) = self.server_root().map(Path::to_path_buf) else {
             return;
         };
-        if self.screenshot.is_some() || self.update_installing() || self.server_job.is_some() {
+        if self.screenshot.is_some() || self.update_installing() || self.server_job.is_some() || !self.server_available() {
             return;
         }
         let had_server = LocalSettings::packaged(&root).missing().is_empty();
@@ -1082,10 +1094,7 @@ impl Launcher {
 
     /// On start, check an already installed server. First-time installation waits for Play.
     fn check_server_on_start(&mut self) {
-        let installed = self
-            .launcher_dir
-            .as_ref()
-            .is_some_and(|root| LocalSettings::packaged(root).missing().is_empty());
+        let installed = self.server_installed();
         if installed {
             self.start_server_job(false);
         }
@@ -1117,10 +1126,7 @@ impl Launcher {
             self.server_job = None;
             // A79: the press that started the download now starts the realm, if the install took.
             let play = std::mem::take(&mut self.play_after_server);
-            let installed = self
-                .launcher_dir
-                .as_ref()
-                .is_some_and(|root| LocalSettings::packaged(root).missing().is_empty());
+            let installed = self.server_installed();
             if play && result.is_ok() && installed {
                 self.play_locally();
             }
@@ -1670,7 +1676,7 @@ impl Launcher {
 
     pub(crate) fn settings_ui(&mut self, ui: &mut egui::Ui) {
         let compact = ui.ctx().content_rect().height() < 740.0;
-        let gap = if compact { 3.0 } else { 12.0 };
+        let gap = if compact { 0.0 } else { 12.0 };
         ui.spacing_mut().item_spacing.y = if compact { 3.0 } else { 6.0 };
         let title = |ui: &mut egui::Ui, text: &str| {
             ui.label(
@@ -1736,29 +1742,47 @@ impl Launcher {
             ui.small(&self.controller_status);
         }
         ui.add_space(gap);
-        title(ui, "Game folder");
+        if !compact {
+            title(ui, "Client folder");
+        }
         if self.client_job.is_some() {
             ui.label("Downloading your game. Return to Play to see progress or pause.");
         } else {
-            let client = theme::text_field(
-                ui,
-                &self.art,
-                &mut self.client,
-                "Already installed? Paste the folder containing FreeRealms.exe",
-                Vec2::new(ui.available_width(), 40.0),
-                32768,
-            );
-            self.record_focus(FocusTarget::ClientFolder, &client);
+            ui.horizontal(|ui| {
+                if compact {
+                    title(ui, "Client folder");
+                }
+                let client = theme::text_field(
+                    ui,
+                    &self.art,
+                    &mut self.client,
+                    "Folder containing FreeRealms.exe",
+                    Vec2::new(ui.available_width(), 40.0),
+                    32768,
+                );
+                self.record_focus(FocusTarget::ClientFolder, &client);
+            });
             if self.client.trim().is_empty() {
                 if !compact {
                     ui.small("For a new install, choose Download Client on the Play tab.");
                 }
             } else if self.needs_client() {
                 ui.small("Choose a complete game folder or return to Play to finish downloading.");
-            } else {
+            } else if !compact {
                 ui.small("Game found. Your settings are saved automatically.");
             }
         }
+        ui.add_space(gap);
+        if !compact {
+            title(ui, "Server folder");
+        }
+        ui.horizontal(|ui| {
+            if compact {
+                title(ui, "Server folder");
+            }
+            self.server_folder_ui(ui);
+        });
+        self.server_folder_hint(ui);
         ui.add_space(gap);
         ui.horizontal(|ui| {
             let back = theme::button(
@@ -1913,6 +1937,9 @@ impl Launcher {
 
 impl eframe::App for Launcher {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        if self.changing_server(ctx) {
+            return;
+        }
         let elapsed = self.started.elapsed();
         let growing = self.test_vine_growth.is_none() && elapsed < Duration::from_millis(1500);
         let capture_waiting = self.screenshot.is_some() && !self.screenshot_requested;
@@ -2267,12 +2294,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 test_vine_growth,
             )
             .map_err(std::io::Error::other)?;
-            launcher.launcher_dir = launcher_folder(launcher.screenshot.is_none());
+            launcher.load_prefs();
             if launcher.screenshot.is_none() {
                 launcher.profiles = saved_profiles();
             }
             launcher.start_release_checks(&cc.egui_ctx);
-            launcher.load_prefs();
             launcher.welcome_open = welcome_preview;
             launcher.patch_preview = patch_preview;
             launcher.download_preview = download_preview;

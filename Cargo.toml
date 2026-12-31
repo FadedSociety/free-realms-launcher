@@ -1,6 +1,6 @@
 [package]
 name = "osfr-launcher"
-version = "0.3.21"
+version = "0.3.22"
 edition = "2024"
 publish = false
 description = "Free Realms Expanded launcher skeleton (W86)"
@@ -22,6 +22,9 @@ ed25519-dalek = { version = "2.2", default-features = false, features = ["std", 
 getrandom = "0.2.17"
 subtle = "2.6"
 zeroize = "1.8"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "=0.61.3", features = ["Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Input_KeyboardAndMouse"] }
 
 [profile.release]
 opt-level = "s"

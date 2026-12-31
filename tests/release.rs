@@ -477,6 +477,83 @@ fn a_manifest_without_a_valid_release_signature_installs_nothing() {
 }
 
 #[test]
+fn server_folder_migrates_saves_and_updates_only_the_selected_copy() {
+    use osfr_launcher::local::{LocalSettings, location};
+    let (old, new, site) = (Folder::new(), Folder::new(), Site::new());
+    site.publish("v1", &V1, None);
+    site.sync(&old.server()).unwrap();
+    let before = LocalSettings::packaged(&old.0);
+    fs::create_dir_all(before.save.parent().unwrap()).unwrap();
+    fs::write(&before.save, b"progress").unwrap();
+    fs::write(&before.identity, b"profile").unwrap();
+    fs::write(before.account_store(), b"accounts").unwrap();
+    let client = new.0.join("client");
+    fs::create_dir(&client).unwrap();
+    fs::write(client.join("FreeRealms.exe"), b"client").unwrap();
+    let original = snapshot(&old.server());
+    let root = location::prepare(&old.0, &new.0, &client, false).unwrap();
+    assert_eq!(root, new.0);
+    assert_eq!(snapshot(&new.server()), original);
+    // Selecting a pre-copied server directly must not create server/server.
+    assert_eq!(location::prepare(&old.0, &new.server(), &client, false).unwrap(), root);
+    let active = LocalSettings::packaged(&root);
+    site.publish("v2", &[("bin/osfr-gateway.exe", b"gateway v2"), ("content/quests.json", b"quests v2")], None);
+    site.sync(&root.join("server")).unwrap();
+    assert_eq!(fs::read(active.bin_dir.join("osfr-gateway.exe")).unwrap(), b"gateway v2");
+    assert_eq!(fs::read(active.content.join("quests.json")).unwrap(), b"quests v2");
+    assert_eq!(fs::read(&active.save).unwrap(), b"progress");
+    assert_eq!(fs::read(&active.identity).unwrap(), b"profile");
+    assert_eq!(fs::read(active.account_store()).unwrap(), b"accounts");
+    assert_eq!(fs::read(active.login_key).unwrap(), b"login key v1");
+    assert_eq!(snapshot(&old.server()), original);
+    assert_eq!(fs::read(client.join("FreeRealms.exe")).unwrap(), b"client");
+}
+
+#[test]
+fn server_folder_refuses_conflicting_saves_links_and_overlaps() {
+    use osfr_launcher::local::location;
+    let (old, new) = (Folder::new(), Folder::new());
+    let client = old.0.join("client");
+    fs::create_dir(&client).unwrap();
+    for folder in [&old, &new] {
+        fs::create_dir_all(folder.server().join("state")).unwrap();
+    }
+    let save = "state/character.json";
+    fs::write(old.server().join(save), b"main").unwrap();
+    fs::write(new.server().join(save), b"other").unwrap();
+    for path in [new.server(), old.server().join("nested"), client.clone(), PathBuf::from("relative")] {
+        assert!(location::prepare(&old.0, &path, &client, false).is_err());
+    }
+    assert_eq!(fs::read(new.server().join(save)).unwrap(), b"other");
+    assert_eq!(fs::read(old.server().join(save)).unwrap(), b"main");
+    assert!(!client.join("server").exists());
+    let fresh = new.0.join("fresh");
+    fs::hard_link(old.server().join(save), new.0.join("link")).unwrap();
+    assert!(location::prepare(&old.0, &fresh, &client, false).is_err());
+    assert!(!fresh.join("server").exists());
+    assert_eq!(fs::read(new.0.join("link")).unwrap(), b"main");
+}
+
+#[test]
+fn server_folder_first_install_and_previously_moved_install() {
+    use osfr_launcher::local::{LocalSettings, location};
+    let (old, new, site) = (Folder::new(), Folder::new(), Site::new());
+    let client = old.0.join("client");
+    let chosen = new.0.join("Free Realms").join("server");
+    fs::create_dir_all(&chosen).unwrap();
+    let root = location::prepare(&old.0, &chosen, &client, false).unwrap();
+    assert!(location::available(&root));
+    site.publish("v1", &[
+        ("bin/osfr-gateway.exe", b"gateway"), ("bin/osfr-login.exe", b"login"),
+        ("bin/osfr-account.exe", b"account"), ("content/quests.json", b"quests")
+    ], None);
+    site.sync(&chosen).unwrap();
+    let picked = location::prepare(&old.0, &chosen, &client, false).unwrap();
+    assert!(LocalSettings::packaged(&picked).missing().is_empty());
+    assert!(!old.server().exists());
+}
+
+#[test]
 fn player_data_and_key_files_survive_every_update() {
     let (folder, site) = (Folder::new(), Site::new());
     let server = folder.server();

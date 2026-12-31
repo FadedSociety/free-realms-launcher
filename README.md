@@ -176,7 +176,16 @@ Files the host does not have are skipped; the game could not get those either.
 It checks every file against the manifest's XXH64 hash, resumes an interrupted download, and points the client
 folder setting there when done. Use **Pause** and **Resume Download** to take a break. When the button changes to **Play Now!**, press it to start. Click either runner to make them jump.
 
-**Settings** keeps window size, controller navigation and the game folder up front. Open **Advanced settings** at the bottom for manual realm enrollment, language overlays, patch configuration and admin tools. Our releases never carry client files. If PLAY reports that DirectX is missing
+**Settings → Client folder** points to the folder containing `FreeRealms.exe`.
+**Server folder** is separate. Close the game, click **Browse** or paste a path,
+then click **Apply**. Choose `D:\Games\FreeRealms` or `D:\Games\FreeRealms\server`;
+both use `D:\Games\FreeRealms\server`. Only use a private folder you trust.
+The launcher copies the server, accounts and saves, checks the copy, then uses it
+for Play, hosting and updates. It keeps the old folder as a backup. Check your
+character before removing that backup. If the two copies differ, choose an empty
+destination instead of merging saves. The default remains `%LOCALAPPDATA%\FreeRealmsExpanded\server`.
+
+Open **Advanced settings** at the bottom for manual realm enrollment, language overlays, patch configuration and admin tools. Our releases never carry client files. If PLAY reports that DirectX is missing
 (`d3dx9_31.dll`), the link under the message opens Microsoft's DirectX End-User Runtime page.
 
 ### What the release contains

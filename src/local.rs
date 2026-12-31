@@ -4,6 +4,8 @@
 //! No shell, no batch file, no Python. The server id is made once and kept, so the local profile
 //! and its enrolled key stay valid across runs.
 
+pub mod location;
+
 use std::{
     fs,
     io::{self, Read},

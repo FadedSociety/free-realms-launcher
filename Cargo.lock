@@ -2108,7 +2108,7 @@ dependencies = [
 
 [[package]]
 name = "osfr-launcher"
-version = "0.3.21"
+version = "0.3.22"
 dependencies = [
  "ed25519-dalek",
  "eframe",
@@ -2121,6 +2121,7 @@ dependencies = [
  "serde",
  "serde_json",
  "subtle",
+ "windows",
  "zeroize",
 ]
 

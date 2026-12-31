@@ -86,8 +86,11 @@ impl Launcher {
                 if self.admin_page || self.settings_page {
                     let rect = ui.available_rect_before_wrap();
                     ui.painter().add(theme::panel_shape(&self.art, rect));
+                    // Keep the horizontal inset clear of the brass corners, but
+                    // leave space for both folder rows on short windows.
+                    let pad_y = if self.settings_page && rect.height() < 380.0 { 16.0 } else { PANEL_PAD };
                     ui.scope_builder(
-                        egui::UiBuilder::new().max_rect(rect.shrink(PANEL_PAD)),
+                        egui::UiBuilder::new().max_rect(rect.shrink2(Vec2::new(PANEL_PAD, pad_y))),
                         |ui| {
                             if self.admin_page {
                                 let addr = self.local.as_ref().and_then(|realm| realm.admin_addr);
@@ -261,6 +264,7 @@ impl Launcher {
     fn prefs_json(&self) -> String {
         serde_json::json!({
             "client": self.client.trim(),
+            "server_root": self.server_override,
             "host": self.host,
             "host_internet": self.host_internet,
             "host_public": self.host_public.trim(),
@@ -280,12 +284,15 @@ impl Launcher {
 
     pub(super) fn load_prefs(&mut self) {
         if self.screenshot.is_some() {
+            self.launcher_dir = launcher_folder(false);
             return;
         }
         let prefs: serde_json::Value = Self::prefs_path()
             .and_then(|path| std::fs::read(path).ok())
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
+        // Do not adopt a custom server beside the executable back into AppData.
+        self.launcher_dir = launcher_folder(!prefs["server_root"].is_string());
         self.apply_prefs(&prefs);
     }
 
@@ -309,6 +316,8 @@ impl Launcher {
                 .to_owned()
         };
         self.client = text_of("client");
+        self.server_override = prefs["server_root"].as_str().map(PathBuf::from).filter(|p| p.is_absolute());
+        self.server_input = self.server_root().map(|root| root.join("server").display().to_string()).unwrap_or_default();
         // v0.3.4: a moved launcher folder takes its own client/ when the saved one is gone.
         if let Some(beside) = self.launcher_dir.as_ref().map(|root| root.join("client")) {
             let beside = beside.display().to_string();
@@ -355,16 +364,23 @@ impl Launcher {
         if self.screenshot.is_some() {
             return;
         }
+        if let Err(error) = self.try_save_prefs() {
+            self.message = error;
+        }
+    }
+
+    pub(super) fn try_save_prefs(&mut self) -> Result<(), String> {
         let json = self.prefs_json();
         if json == self.prefs_saved {
-            return;
+            return Ok(());
         }
-        if let Some(path) = Self::prefs_path() {
-            let temporary = path.with_extension("json.tmp");
-            let _ = std::fs::write(&temporary, &json)
-                .and_then(|()| std::fs::rename(&temporary, &path));
-        }
+        let path = Self::prefs_path().ok_or("Cannot access launcher settings.")?;
+        let temporary = path.with_extension("json.tmp");
+        std::fs::write(&temporary, &json)
+            .and_then(|()| std::fs::rename(&temporary, &path))
+            .map_err(|e| format!("Could not save launcher settings: {e}"))?;
         self.prefs_saved = json;
+        Ok(())
     }
 
     fn news_cards(&mut self, ui: &mut egui::Ui) {
@@ -1554,10 +1570,7 @@ impl Launcher {
     fn host_check(&mut self, ui: &mut egui::Ui) {
         panel_title(ui, "Setup check");
         ui.add_space(8.0);
-        let server_ok = self
-            .launcher_dir
-            .as_ref()
-            .is_some_and(|root| LocalSettings::packaged(root).missing().is_empty());
+        let server_ok = self.server_installed();
         let ip = self.host_public.trim().to_owned();
         let ip_ok = ip.parse::<std::net::IpAddr>().is_ok();
         let client_ok = !self.needs_client();
@@ -1956,6 +1969,28 @@ mod update_popup_tests {
     }
 
     #[test]
+    fn saved_server_folder_is_independent_of_client_and_unapplied_edits() {
+        let cc = eframe::CreationContext::_new_kittest(egui::Context::default());
+        let mut app = Launcher::new(&cc, None, true, Rc::new(Cell::new(false)), false, Some(1.0)).unwrap();
+        let home = std::env::temp_dir().join(format!("location-home-{}", std::process::id()));
+        let root = home.with_file_name(format!("server-drive-{}", std::process::id()));
+        app.launcher_dir = Some(home.clone());
+        app.apply_prefs(&serde_json::json!({"client": "client-only"}));
+        assert_eq!(app.server_root(), Some(home.as_path()));
+        app.server_input = "unapplied".into();
+        app.server_override = Some(root.clone());
+        let saved = serde_json::from_str(&app.prefs_json()).unwrap();
+        app.server_override = None;
+        app.apply_prefs(&saved);
+        assert_eq!(app.server_input, root.join("server").display().to_string());
+        assert_eq!(app.client, "client-only");
+        assert_eq!(app.launcher_dir, Some(home));
+        app.play_locally();
+        assert!(app.server_job.is_none() && app.message.contains("unavailable"));
+        assert_eq!(app.server_root(), Some(root.as_path()));
+    }
+
+    #[test]
     fn first_run_shows_download_then_resume_until_all_game_files_are_ready() {
         let ctx = egui::Context::default();
         let cc = eframe::CreationContext::_new_kittest(ctx.clone());
@@ -2103,7 +2138,12 @@ mod update_popup_tests {
         for (expanded, label) in [(false, "+   Advanced settings"), (true, "−   Advanced settings")] {
             let view = frame(&ctx, &mut app, vec![]);
             assert_eq!(app.advanced_open, expanded);
-            let button = caption(&view, label).expect("disclosure must be visible");
+            if !expanded {
+                for control in ["Client folder", "Server folder", "Browse", "Apply"] {
+                    assert!(caption(&view, control).is_some(), "{control} clipped");
+                }
+            }
+            let button = caption(&view, label).unwrap_or_else(|| panic!("{label} clipped"));
             click(&ctx, &mut app, button.center());
         }
         assert!(!app.advanced_open);

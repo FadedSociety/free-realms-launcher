@@ -12,6 +12,7 @@ Windows GUI builds (W86b, 2026-10-16).
 | log | 0.4.34 | MIT OR Apache-2.0 | Opt-in eframe/glutin/winit diagnostics; already present transitively, no additional package resolved |
 | serde | 1.0.229 | MIT OR Apache-2.0 | Reuse the existing controller layout schema |
 | serde_json | 1.0.151 | MIT OR Apache-2.0 | Read existing `scripts/launcher/gamepad.json` |
+| windows | 0.61.3 | MIT OR Apache-2.0 | Native Windows folder picker; already in Cargo.lock |
 
 eframe/gilrs/image metadata: [eframe](https://docs.rs/crate/eframe/0.33.3),
 [gilrs](https://docs.rs/crate/gilrs/0.11.0),
@@ -21,7 +22,7 @@ Cargo.toml files. This workspace already uses the serde/serde_json family; these
 exact versions are present in its private Cargo cache.
 
 The client-preparation core uses std and one documented Kernel32 function.
-W100 adds authentication below; there is no direct Windows wrapper crate, regex
+W100 adds authentication below; there is no direct regex
 crate, HTTP client crate, async runtime, Python runtime or game-content dependency.
 
 ## W121 patching (2026-10-16)
