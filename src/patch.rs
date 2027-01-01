@@ -1039,16 +1039,20 @@ mod native {
     /// One WinHTTP session for the whole process. Its connection pool keeps TLS connections alive
     /// between requests: a session per request paid a new handshake for each of the full asset
     /// install's ~100k files (measured about 300 ms per small file against 165 ms reused).
-    struct Session(Handle);
+    struct Session {
+        handle: Internet,
+        check_raw_headers: bool,
+    }
+    const HEADER_LIMIT: u32 = 8192;
     // SAFETY: WinHTTP session handles may be shared by synchronous requests on several threads;
     // this one is created once, configured before it is shared, and never closed.
     unsafe impl Send for Session {}
     unsafe impl Sync for Session {}
-    fn session() -> Result<Handle> {
+    fn session() -> Result<&'static Session> {
         static SESSION: std::sync::OnceLock<std::result::Result<Session, String>> =
             std::sync::OnceLock::new();
         match SESSION.get_or_init(open_session) {
-            Ok(session) => Ok(session.0),
+            Ok(session) => Ok(session),
             Err(error) => Err(error.clone()),
         }
     }
@@ -1066,22 +1070,26 @@ mod native {
             if WinHttpSetTimeouts(session.0, 3000, 3000, 3000, 3000) == 0 {
                 return Err("Could not set patch timeouts.".into());
             }
-            // RECEIVE_RESPONSE_TIMEOUT bounds all headers, even when a peer
-            // trickles bytes inside the ordinary per-read timeout. Cap total
-            // headers too, before WinHTTP buffers the response.
-            for (option, value) in [(7, 3000_u32), (91, 8192_u32)] {
-                if WinHttpSetOption(session.0, option, (&value as *const u32).cast(), 4) == 0 {
-                    return Err("Could not bound patch response headers.".into());
-                }
+            let response_timeout = 3000_u32;
+            if WinHttpSetOption(session.0, 7, (&response_timeout as *const u32).cast(), 4) == 0 {
+                return Err("Could not set the patch response timeout.".into());
+            }
+            // Proton rejects MAX_RESPONSE_HEADER_SIZE on sessions and only stubs
+            // it on requests. Keep the native pre-buffer limit wherever supported.
+            let check_raw_headers =
+                WinHttpSetOption(session.0, 91, (&HEADER_LIMIT as *const u32).cast(), 4) == 0;
+            const ERROR_WINHTTP_INVALID_OPTION: i32 = 12009;
+            if check_raw_headers
+                && io::Error::last_os_error().raw_os_error() != Some(ERROR_WINHTTP_INVALID_OPTION)
+            {
+                return Err("Could not bound patch response headers.".into());
             }
             // Explicit TLS 1.2 minimum. TLS 1.3 can be enabled after fresh-PC acceptance.
             let tls12 = 0x800_u32;
             if WinHttpSetOption(session.0, 84, (&tls12 as *const u32).cast(), 4) == 0 {
                 return Err("Could not configure patch TLS.".into());
             }
-            let handle = session.0;
-            std::mem::forget(session);
-            Ok(Session(handle))
+            Ok(Session { handle: session, check_raw_headers })
         }
     }
     pub(super) struct Response {
@@ -1092,6 +1100,25 @@ mod native {
         pub length: Option<u64>,
         pub range: Option<String>,
         pub location: Option<String>,
+    }
+    fn check_header_size(request: Handle) -> Result<()> {
+        // RAW_HEADERS_CRLF reports the required UTF-16 bytes including the NUL.
+        // Probe without allocating a copy, before using even a redirect or status.
+        const ERROR_INSUFFICIENT_BUFFER: i32 = 122;
+        let mut bytes = 0;
+        // SAFETY: request is live; a null buffer with zero length is a size query.
+        let result = unsafe {
+            WinHttpQueryHeaders(request, 22, null(), null_mut(), &mut bytes, null_mut())
+        };
+        if result != 0
+            || io::Error::last_os_error().raw_os_error() != Some(ERROR_INSUFFICIENT_BUFFER)
+            || bytes <= 2
+            || bytes % 2 != 0
+            || bytes > (HEADER_LIMIT + 1) * 2
+        {
+            return Err("Patch response headers are invalid or too large.".into());
+        }
+        Ok(())
     }
     fn header(request: Handle, kind: u32) -> Result<Option<String>> {
         let mut buffer = [0_u16; 4096];
@@ -1136,7 +1163,7 @@ mod native {
         // No certificate validation flags are disabled; TLS belongs to WinHTTP.
         unsafe {
             let connection = Internet::new(WinHttpConnect(
-                session,
+                session.handle.0,
                 wide(&url.host).as_ptr(),
                 url.port,
                 0,
@@ -1178,6 +1205,9 @@ mod native {
                 || WinHttpReceiveResponse(request.0, null_mut()) == 0
             {
                 return Err("Patch transfer failed. Check the network or mirror.".into());
+            }
+            if session.check_raw_headers {
+                check_header_size(request.0)?;
             }
             let status = header(request.0, 19)?
                 .ok_or("Missing patch HTTP status.")?

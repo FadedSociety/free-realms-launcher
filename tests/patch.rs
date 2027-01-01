@@ -43,6 +43,7 @@ struct PeerState {
     ignore_range: bool,
     corrupt: bool,
     slow_headers: bool,
+    padding_headers: usize,
 }
 struct Peer {
     url: String,
@@ -148,8 +149,9 @@ impl Peer {
                         } else {
                             "200 OK"
                         };
+                        let padding = "X-Pad: 0123456789abcdef\r\n".repeat(state.padding_headers);
                         let headers = format!(
-                            "HTTP/1.1 {code}\r\nContent-Length: {size}\r\n{range}Connection: close\r\n\r\n"
+                            "HTTP/1.1 {code}\r\nContent-Length: {size}\r\n{range}{padding}Connection: close\r\n\r\n"
                         );
                         let slow_headers = is_file && state.slow_headers;
                         let kill = is_file && state.kill > 0;
@@ -415,6 +417,24 @@ fn cancellation_keeps_partial_and_blocks_install() {
     );
     assert!(!folder.0.join("a.bin").exists());
     assert!(folder.0.join("a.bin.osfr-part").exists());
+}
+
+#[test]
+fn combined_header_limit_applies_before_downloading_files() {
+    let folder = Folder::new();
+    let peer = Peer::new(
+        vec![("a.bin", b"fixture".to_vec())],
+        None,
+        PeerState { padding_headers: 350, ..Default::default() },
+    );
+    assert!(peer.run(&folder).is_err());
+    assert!(peer.downloads().is_empty());
+    assert!(!folder.0.join("a.bin").exists());
+
+    // A rejected response must not poison the shared download session.
+    peer.state.lock().unwrap().padding_headers = 0;
+    assert_eq!(peer.run(&folder).unwrap().files_downloaded, 1);
+    assert_eq!(fs::read(folder.0.join("a.bin")).unwrap(), b"fixture");
 }
 
 #[test]
