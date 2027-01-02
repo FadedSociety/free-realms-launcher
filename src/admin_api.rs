@@ -1,5 +1,5 @@
 //! Native access to the gateway we started. Blocking calls; run on the panel worker.
-//! Only HTTP/1.1 JSON with a length and connection close, as sent by admin_http.rs.
+//! HTTP/1.1 JSON or map PNG, with a length and connection close, as sent by admin_http.rs.
 
 use super::{LOCAL_HANDLE, LOCAL_PROFILE, auth, parse_server_identity};
 use serde_json::{Value, json};
@@ -49,19 +49,38 @@ impl Session {
             csrf: secret(&mut login, "csrf", 32)?,
             me: Value::Null,
         };
-        let mut me = session.get("/me")?;
-        if secret(&mut me, "csrf", 32)? != session.csrf
+        session.refresh()?;
+        Ok(session)
+    }
+
+    pub(super) fn refresh(&mut self) -> Result<(), String> {
+        let mut me = self.get("/me")?;
+        if secret(&mut me, "csrf", 32)? != self.csrf
             || me["name"] != LOCAL_HANDLE
+            || me["account"].as_u64().is_none()
+            || (!self.me.is_null() && me["account"] != self.me["account"])
             || !me["permissions"].is_array()
         {
             return Err(INVALID.into());
         }
-        session.me = me;
-        Ok(session)
+        self.me = me;
+        Ok(())
     }
 
     pub(super) fn get(&self, path: &str) -> Result<Value, String> {
         request(self.addr, Some(self), path, None)
+    }
+
+    pub(super) fn map_image(&self, name: &str) -> Result<Vec<u8>, String> {
+        if name.is_empty() || name.len() > 128
+            || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+        {
+            return Err("Invalid zone name.".into());
+        }
+        let bytes = exchange(self.addr, Some(self), &format!("/admin/map-image/{name}"), None)?;
+        let png = payload(&bytes)?;
+        if !png.starts_with(b"\x89PNG\r\n\x1a\n") { return Err(INVALID.into()); }
+        Ok(png.to_vec())
     }
 
     pub(super) fn post(&self, path: &str, body: &Value) -> Result<Value, String> {
@@ -94,6 +113,15 @@ fn request(
     path: &str,
     body: Option<&Value>,
 ) -> Result<Value, String> {
+    response(&exchange(addr, session, &format!("/admin/api{path}"), body)?)
+}
+
+fn exchange(
+    addr: SocketAddr,
+    session: Option<&Session>,
+    path: &str,
+    body: Option<&Value>,
+) -> Result<Zeroizing<Vec<u8>>, String> {
     if !path.starts_with('/') || path.len() > 4096 || !path.bytes().all(|b| b.is_ascii_graphic()) {
         return Err("Invalid admin request path.".into());
     }
@@ -105,7 +133,7 @@ fn request(
     let mut wire = Zeroizing::new(Vec::with_capacity(path.len() + body.len() + 512));
     write!(
         wire,
-        "{method} /admin/api{path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\
+        "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\
          Content-Type: application/json\r\nContent-Length: {}\r\n",
         body.len()
     )
@@ -152,10 +180,14 @@ fn request(
         reply.extend_from_slice(&chunk[..n]);
     }
     left()?;
-    response(&reply)
+    Ok(reply)
 }
 
 fn response(bytes: &[u8]) -> Result<Value, String> {
+    serde_json::from_slice(payload(bytes)?).map_err(|_| INVALID.into())
+}
+
+fn payload(bytes: &[u8]) -> Result<&[u8], String> {
     let end = bytes
         .windows(4)
         .take(8193)
@@ -190,15 +222,15 @@ fn response(bytes: &[u8]) -> Result<Value, String> {
     if length != Some(body.len()) {
         return Err(INVALID.into());
     }
-    let data: Value = serde_json::from_slice(body).map_err(|_| INVALID)?;
     if status != 200 {
+        let data: Value = serde_json::from_slice(body).map_err(|_| INVALID)?;
         let reason = data["error"]
             .as_str()
             .filter(|s| s.len() <= 512 && !s.chars().any(char::is_control))
             .unwrap_or("Request refused by the local realm.");
         return Err(format!("Admin {status}: {reason}"));
     }
-    Ok(data)
+    Ok(body)
 }
 
 #[cfg(test)]
@@ -319,7 +351,7 @@ mod tests {
             });
             std::thread::sleep(Duration::from_millis(20));
         }
-        assert!(panel.ready(), "the staff roster did not load");
+        assert!(panel.ready(), "the realm overview did not load");
         drop(child);
         fs::remove_dir_all(scratch).unwrap();
     }

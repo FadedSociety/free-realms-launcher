@@ -368,6 +368,8 @@ pub fn gateway_args(settings: &LocalSettings, client: &Path, plan: &RunPlan) -> 
         args.extend([
             "--admin-port".into(),
             "0".into(),
+            "--admin-client".into(),
+            path(client),
             "--security-log".into(),
             path(&plan.log_dir.join("security.jsonl")),
         ]);
@@ -887,6 +889,7 @@ mod tests {
             fs::write(&marker, format!(r#"{{"tag":"{tag}"}}"#)).unwrap();
             let args = gateway_args(&s, &dir, &plan());
             assert_eq!(args.windows(2).any(|p| p == ["--admin-port", "0"]), enabled);
+            assert_eq!(args.windows(2).any(|p| p[0] == "--admin-client" && Path::new(&p[1]) == dir), enabled);
             assert_eq!(args.iter().any(|a| a == "--security-log"), enabled);
             assert!(!args.iter().any(|a| a == "--admin-bind"));
         }
